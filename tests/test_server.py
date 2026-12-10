@@ -20,7 +20,7 @@ def test_server_is_mcp2_with_version_and_instructions():
     import mudm_mcp
     from mudm_mcp import server
     assert isinstance(server.mcp, MCPServer)
-    assert mudm_mcp.__version__ == "0.2.0"
+    assert mudm_mcp.__version__ == "0.2.1"
     assert "search_datasets" in server.INSTRUCTIONS and len(server.INSTRUCTIONS.splitlines()) <= 60
 
 
