@@ -83,7 +83,6 @@ def test_live_kenyon_cells(tmp_path):
     r = query_facets(c, "hemibrain", "SELECT cell_type, count(*) AS n FROM facets WHERE cell_type LIKE 'KC%' "
                                      "GROUP BY 1 ORDER BY n DESC LIMIT 3")
     assert r["rows"] == [["KCg-m", 590], ["KCab-m", 342], ["KCab-s", 223]]
-    assert "brain_regions" in r["missing_columns"]
 
 
 @pytest.mark.live

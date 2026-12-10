@@ -116,7 +116,8 @@ def test_hemibrain_kenyon_cells_need_the_join(srv):
 def test_manc_synapse_counts_are_numbers(srv):
     r = srv.query_facets("manc-full", "SELECT typeof(pre), sum(pre) FROM facets WHERE neuron_class = 'motor neuron' GROUP BY 1")
     assert size(r) <= BUDGET
-    assert r["rows"] == [["BIGINT", 21502]]
+    # a number either way: INTEGER as stored since revision 2026-12-10.10, BIGINT when cast from text before it
+    assert r["rows"] in ([["INTEGER", 21502]], [["BIGINT", 21502]])
 
 
 def test_content_search_finds_kenyon_types(srv):
