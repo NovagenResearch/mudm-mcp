@@ -4,7 +4,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from mudm_mcp.sandbox import jsonable, open_sandbox, run_select
+from mudm_mcp.sandbox import jsonable, open_sandbox, open_views, run_select
 
 
 @pytest.fixture
@@ -97,3 +97,39 @@ def test_run_select_budget_covers_wide_and_nested_results(tmp_path):
     pq.write_table(pa.table({f"c{i}": [1] for i in range(501)}), path)
     with pytest.raises(ValueError, match="501 columns"):
         run_select(open_sandbox("t", str(path)), "SELECT * FROM t")
+
+
+def test_open_views_reads_only_listed_sources(site, tmp_path):
+    other = tmp_path / "secret.parquet"
+    pq.write_table(pa.table({"a": [1]}), other)
+    con = open_views({"facets": {"source": str(site / "tiles/demo3d/facets/properties.parquet")}})
+    with pytest.raises(duckdb.Error):
+        con.execute(f"SELECT * FROM read_parquet('{other}')")
+    with pytest.raises(duckdb.Error):
+        con.execute("SET enable_external_access=true")
+
+
+def test_open_views_several_views_list_source_and_select(tmp_path):
+    a, b = tmp_path / "a.parquet", tmp_path / "b.parquet"
+    pq.write_table(pa.table({"x": [1, 2]}), a)
+    pq.write_table(pa.table({"x": [3]}), b)
+    con = open_views({"joined": {"source": [str(a), str(b)]},
+                      "dbl": {"source": str(a), "select": "x * 2 AS y"}})
+    assert run_select(con, "SELECT sum(x) FROM joined")["rows"] == [[6]]
+    assert run_select(con, "SELECT sum(y) FROM dbl")["rows"] == [[6]]
+    with pytest.raises(duckdb.Error):
+        con.execute("SET enable_external_access=true")
+
+
+def test_open_views_runs_views_sql_before_the_lock(tmp_path):
+    a, b = tmp_path / "a.parquet", tmp_path / "b.parquet"
+    pq.write_table(pa.table({"k": [1, 2], "x": [10, 20]}), a)
+    pq.write_table(pa.table({"k": [2], "y": [5]}), b)
+    con = open_views({"left_t": {"source": str(a)}}, allow=[str(b)],
+                     views_sql=[f"CREATE VIEW joined AS SELECT l.k, x, y FROM left_t l "
+                                f"LEFT JOIN read_parquet('{b}', file_row_number=true) r ON l.k = r.k"])
+    assert run_select(con, "SELECT k, x, y FROM joined ORDER BY k")["rows"] == [[1, 10, None], [2, 20, 5]]
+    with pytest.raises(duckdb.Error):
+        con.execute("SET enable_external_access=true")
+    with pytest.raises(duckdb.Error):
+        con.execute(f"SELECT * FROM read_parquet('{tmp_path}/c.parquet')")

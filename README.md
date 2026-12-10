@@ -5,9 +5,10 @@ spatial transcriptomics and proteomics (Xenium, CODEX, CosMx, MERSCOPE, MIBI, Vi
 and 3D reference anatomy.
 
 `mudm-mcp` is a small [Model Context Protocol](https://modelcontextprotocol.io) server that runs **on your own
-machine**. Your assistant (Claude Code, Claude Desktop, Cursor, …) starts it, and through it can find datasets,
-describe them, query per-cell and per-neuron attributes, count cells in a region, and download data for local
-analysis. There is no account, no API key and no hosted backend: it reads the public static catalog.
+machine**. Your assistant (Claude Code, Claude Desktop, Cursor and others) starts it, and through it can find datasets,
+describe them, query per-cell and per-neuron attributes, join them to geometry, count features in a region, and
+read the shapes of selected features. Data is read in place over HTTP; only the parts a call needs are fetched.
+There is no account, no API key and no hosted backend: it reads the public static catalog.
 
 ## Quickstart
 
@@ -21,7 +22,7 @@ claude mcp add mudm -- uvx mudm-mcp
 
 Start a new session and type `/mcp`: `mudm` should be listed as connected.
 
-**Claude Desktop** — add this to `claude_desktop_config.json` (Settings → Developer → Edit Config) and restart:
+**Claude Desktop**: add this to `claude_desktop_config.json` (Settings, Developer, Edit Config) and restart:
 
 ```json
 {
@@ -34,9 +35,9 @@ Start a new session and type `/mcp`: `mudm` should be listed as connected.
 If Claude Desktop reports that it cannot find `uvx`, give its full path instead (run `which uvx`; typically
 `/Users/you/.local/bin/uvx`).
 
-**Any other MCP host** — register a stdio server with the command `uvx mudm-mcp`.
+**Any other MCP host**: register a stdio server with the command `uvx mudm-mcp`.
 
-**From a source checkout** — no PyPI needed; use this to run an unreleased version. Clone this repository, then
+**From a source checkout** (no PyPI needed; use this to run an unreleased version). Clone this repository, then
 give the host the checkout's path instead of `uvx mudm-mcp`:
 
 ```bash
@@ -44,7 +45,7 @@ claude mcp add mudm -- uv run --directory /path/to/mudm-mcp mudm-mcp
 ```
 
 The first launch downloads the Python dependencies (about 0.5 GB into uv's cache, a few seconds on a fast
-connection); later launches start in under a second. The first `query_facets` call also fetches DuckDB's
+connection); later launches start in under a second. The first call that reads Parquet over HTTP also fetches DuckDB's
 `httpfs` extension (about 20 MB) from DuckDB's extension server.
 
 Then ask, for example:
@@ -53,24 +54,39 @@ Then ask, for example:
 - *"How many cells are in the 500 µm square from (2000, 2000) to (2500, 2500) of that section?"*
 - *"How many Kenyon cells are in the hemibrain connectome, by type?"*
 - *"Which genes have the most transcripts in the Xenium mouse brain coronal section?"*
+- *"Show me the shapes of five Kenyon cells of type KCg-m in the hemibrain."*
 
-[`docs/demo.md`](docs/demo.md) is a ten-minute walk-through of these prompts with the answers to expect.
+[`docs/demo.md`](docs/demo.md) is a ten-minute walk-through of these prompts with the answers to expect, and
+[`docs/measurements-0.2.md`](docs/measurements-0.2.md) records what the calls cost on the live catalog.
 
 To remove the server again: `claude mcp remove mudm` (or delete the entry from the Claude Desktop config).
 
 ## Tools
 
-| Tool | What it does | Downloads data? |
+| Tool | What it does | Stores in the cache |
 |---|---|---|
-| `search_datasets` | Find datasets by free text (`"mouse brain"`) or by modality, organism, technique, tissue | no |
-| `describe_dataset` | What a dataset contains: assay, license, citation, layers, columns, attributes, units, sizes per zoom | no |
-| `query_facets` | SQL over the per-cell / per-neuron attribute table (gene counts, markers, cell types), read in place | no |
-| `count_features` | Count cells inside a rectangle given in micrometres, optionally grouped by a tag (2D datasets) | a few MB, once |
-| `get_access` | URLs and a decode snippet for reading the data directly, outside this server | no |
-| `download` | Fetch one zoom level of the feature Parquet into the local cache | yes (size-gated) |
-| `query` | SQL (DuckDB) over the downloaded features | no, but needs `download` first |
-| `sample_patches` | Sample tiles as spatial patches, with per-feature geometry summaries (for ML) | no, but needs `download` first |
-| `get_lod` | Summarise one level of detail of the downloaded data | no, but needs `download` first |
+| `search_datasets` | Find datasets by free text (`"mouse brain"`) or by modality, organism, technique, tissue | catalog metadata |
+| `search_features` | Find datasets by content: gene, marker and attribute names and values such as cell types | catalog metadata, vocabularies, column types |
+| `describe_dataset` | What a dataset contains: assay, license, citation, layers, columns, attributes, link key, units, sizes per zoom | catalog metadata, footer statistics (sampled for levels with many files), attribute table column names and sizes |
+| `get_access` | URLs and a decode snippet for reading the data directly, outside this server | catalog metadata, attribute table column names and sizes |
+| `query_facets` | SQL over the per-cell or per-neuron attribute table (gene counts, markers, cell types), read in place | catalog metadata, column types and sizes of the attribute table |
+| `count_features` | Count features inside a region given in micrometres (2D and 3D), optionally grouped by a tag or attribute column; a region of a point layer such as transcripts is read from the files whose tiles overlap it | catalog metadata; the skeleton and footer table; the feature index when a region is given, or when building it reads at most 50 MB; for a region of a point layer, the tile range of each file of the level instead |
+| `query` | SQL (DuckDB) over the geometry rows of one level, joined to the attribute table through `link`; reads the level in place or from a download | catalog metadata, the skeleton and footer table, attribute names and column types (not the attribute table) |
+| `get_geometry` | Shapes of selected features at one level (by id, SQL `where`, or region), summarised; `save=true` writes a Parquet training file | catalog metadata, the skeleton and footer table, the feature index for a region, attribute names and column types, exports for `save=true` |
+| `get_lod` | What each level of detail holds and costs; with a selection or a named zoom, exact counts | catalog metadata, footer statistics (sampled for levels with many files); with a selection or a named zoom, the skeleton and footer table |
+| `sample_patches` | Sample tiles of one level as spatial patches, with per-feature geometry summaries (for ML) | catalog metadata, the skeleton and footer table |
+| `download` | Copy one zoom level of the feature Parquet into the local cache (size-gated) | catalog metadata, the level's files |
+
+## What a call costs
+
+Every response carries `cost`: seconds, bytes fetched and sources. Over HTTP the bytes are measured from the
+HTTP responses. Each fetch is estimated from Parquet footers before it is made. A fetch whose estimate, added
+to what the call has already fetched, passes 500 MB, or whose size is unknown, is not made; that part of the
+result is `needs_confirmation` with the estimate. Catalog files, footers and the skeleton of a level with at most 8 files are read without an estimate (the
+largest such skeleton in the catalog on 2026-12-02 was 72 MB); their bytes count toward the 500 MB. Estimates
+are approximate: a skeleton read has measured up to 1.38 times its estimate, so a call can pass 500 MB by the
+error of its last estimate. The table above lists what each tool stores. Measurements were made with DuckDB
+2.0.0; the server caps the remote block size at 256 KiB where the DuckDB build knows that setting.
 
 ## Things worth knowing
 
@@ -80,19 +96,32 @@ reports the stored unit and the factor to micrometres, and every tool argument o
 micrometres, already converted.
 
 **Geometry is not GeoParquet.** Feature geometry is muDM binary tile geometry (packed float32 vertices), so SQL
-cannot filter on coordinates. Use `count_features` for regions and `sample_patches` for geometry;
-`get_access` returns a three-line Python snippet for decoding it yourself.
+cannot filter on coordinates. Use `bbox_um` in `count_features` or `get_geometry` for regions and
+`sample_patches` for patches; `get_access` returns a three-line Python snippet for decoding it yourself.
 
-**Downloads are size-gated.** A download estimated above 500 MB is not started; the tool reports the size and
-cheaper options, and proceeds only with `confirm_large=true`. (The hemibrain at full resolution is about 300 GB.)
-Most questions need no download at all: `query_facets` reads the remote file in place.
+**Levels.** `query`, `get_geometry`, `get_lod`, `count_features` and `sample_patches` read one level of one
+layer. The layer is chosen first; the default zoom is the coarsest level that layer has (`get_lod` without
+`zoom` lists every level), and `zoom="max"` is full resolution. `download` has its own defaults, given in its
+description. Results carry `level` (`complete` is true, false or null) and a `note` when the level does not hold
+every feature.
+
+**Large reads are size-gated.** The fetches of one call share one 500 MB limit (the largest `bytes_fetched` of a
+single call in [`docs/measurements-0.2.md`](docs/measurements-0.2.md) is 496,664,454). A fetch that would pass it is
+not made; the tool reports the estimate and cheaper options, and proceeds only with `confirm_large=true`.
+(The hemibrain at full resolution is about 300 GB.) Most questions need no download: `query_facets`, `query`,
+`get_geometry` and `get_lod` read the remote files in place.
 
 **SQL is sandboxed and bounded.** `query` and `query_facets` accept one read-only `SELECT`. The DuckDB connection
-can read only the dataset it was opened for: no other files or URLs, no writes. Results are capped (200 rows by
-default) and flagged `truncated` when more exist.
+can read only the named dataset's skeleton, downloaded leaves and attribute tables: no other files or URLs, no
+writes. Results are capped (200 rows by default) and flagged `truncated` when more exist. A result above 20,000 characters is not returned; the result then has
+status `too_large` and a hint for narrowing the call.
 
-**Cache.** Downloads and catalog metadata live in `~/.cache/mudm-mcp/` (override with `MUDM_CACHE_DIR` or
-`--cache-dir`). Catalog metadata refreshes after 24 hours. Delete the directory to reclaim space.
+**Cache.** Downloads, derived tables (skeletons, feature indexes, vocabularies, exports) and catalog metadata
+live in `~/.cache/mudm-mcp/` (override with `MUDM_CACHE_DIR` or `--cache-dir`). Catalog metadata refreshes after
+24 hours. Delete the directory to reclaim space.
+
+**Known rough edges.** The measured costs are in [`docs/measurements-0.2.md`](docs/measurements-0.2.md); the
+caveats that affect answers are listed in the "Known rough edges" section of [`docs/demo.md`](docs/demo.md).
 
 **Another catalog.** `--base-url` (or `MUDM_BASE_URL`) points the server at a different muDM static catalog,
 including a local build directory.
@@ -108,9 +137,9 @@ uv run python scripts/host_smoke.py      # drive the server over stdio, end to e
 
 ## Part of the muDM family
 
-- [`mudm`](https://github.com/NovagenResearch/mudm) — the data model
-- [`mudm-tools`](https://github.com/NovagenResearch/mudm-tools) — the tiling/conversion engine and viewers
-- `mudm-data` — produces and serves the static catalog this client reads
+- [`mudm`](https://github.com/NovagenResearch/mudm): the data model
+- [`mudm-tools`](https://github.com/NovagenResearch/mudm-tools): the tiling and conversion engine and viewers
+- `mudm-data`: produces and serves the static catalog this client reads
 
 ## License
 

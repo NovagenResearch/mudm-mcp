@@ -1,5 +1,6 @@
 """CatalogClient over a local `file://`-style build dir (no network)."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -126,3 +127,12 @@ def test_download_file_copies(site, tmp_path):
 def test_unknown_dataset_raises(tmp_path):
     with pytest.raises(KeyError):
         CatalogClient(_fixture(tmp_path)).entry("nope")
+
+
+def test_concurrent_first_fetch_does_not_race(stub_httpx_get, tmp_path):
+    stub_httpx_get(b'{"pyramids": []}')
+    c = CatalogClient("https://example.org", tmp_path / "cache")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(lambda _: c.fetch("pyramids.json"), range(64)))
+    assert set(results) == {b'{"pyramids": []}'}
+    assert not list((tmp_path / "cache").rglob("*.part*"))

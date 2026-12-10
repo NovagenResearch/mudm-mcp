@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""MCP-host smoke: spawn the mudm-mcp stdio server and drive the two demo flows through the real MCP
+"""MCP-host smoke: spawn the mudm-mcp stdio server and drive the three demo flows through the real MCP
 protocol (initialize -> tools/list -> tools/call) against the live catalog (https://ngrf.mudm.io).
 
 This is what an MCP host (Claude Code/Desktop, Cursor, ...) does: it exercises the stdio transport,
@@ -23,8 +23,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 BUDGET_CHARS = 20_000
-EXPECTED_TOOLS = {"search_datasets", "describe_dataset", "get_access", "query_facets", "count_features",
-                  "download", "query", "sample_patches", "get_lod"}
+EXPECTED_TOOLS = {"search_datasets", "search_features", "describe_dataset", "get_access", "query_facets",
+                  "count_features", "download", "query", "get_geometry", "sample_patches", "get_lod"}
 DEFAULT_SERVER = [str(Path(__file__).resolve().parents[1] / ".venv" / "bin" / "mudm-mcp")]
 
 BRAIN = "xenium-mouse-brain-coronal"
@@ -94,6 +94,31 @@ async def main(server_cmd: list[str]) -> int:
             print(f"    {total:,} neurons in {r['n_rows']} KC types; top: {r['rows'][:3]}")
             check(r["rows"][0] == ["KCg-m", 590] and total == 1846, f"Kenyon cells: {r['rows'][:1]} total {total}")
 
+            print("\nFlow C: Kenyon cells of the hemibrain, joined to geometry in place")
+            r = await call(s, "query", {"dataset_id": "hemibrain", "sql":
+                           "SELECT count(DISTINCT f.feature_id) FROM features f JOIN facets fa "
+                           "ON f.link = fa.body_id WHERE fa.cell_type LIKE 'KC%'"})
+            print(f"    join: {r['rows']}; level {r['level']}; cost {r['cost']}")
+            check(r["rows"] == [[1846]], f"Kenyon cell join gave {r['rows']}")
+            where = "fa.cell_type = 'KCg-m'"          # KC% would put the coarsest level over the per-call limit
+            r = await call(s, "get_lod", {"dataset_id": "hemibrain", "where": where})
+            for lv in r["levels"]:
+                print(f"    zoom {lv['zoom']}: " + ("; ".join(f"{k}={lv[k]}" for k in
+                      ("n_features", "n_vertices", "n_bytes", "status", "est_bytes") if k in lv)))
+            first = r["levels"][0]
+            check(first["zoom"] == 0 and first.get("n_features") == 590 and "n_bytes" in first,
+                  f"coarsest level entry has no exact counts: {first}")
+            geom_args = {"dataset_id": "hemibrain", "where": where, "max_features": 5}
+            r = await call(s, "get_geometry", geom_args)
+            if r.get("status") == "needs_confirmation":      # the skeleton read used part of the limit
+                print(f"    held back: est_bytes={r.get('est_bytes')}; hint: {str(r.get('hint', ''))[:160]}")
+                check("again" in str(r.get("hint", "")).lower(), "the hint does not offer to call again")
+                r = await call(s, "get_geometry", geom_args)
+            check(r.get("status") == "ok", f"get_geometry status {r.get('status')!r}, not ok")
+            print(f"    {r['n_selected']} selected at zoom {r['zoom']}, {r['n_returned']} returned; cost {r['cost']}")
+            check(r["n_selected"] == 590 and r["n_returned"] == 5 and r["zoom"] == 0, "get_geometry selection is off")
+            check(r["cost"]["bytes_estimated"] is False, "get_geometry bytes were estimated")
+
             print("\nAccess + local analysis")
             await call(s, "get_access", {"dataset_id": "hemibrain"})
             r = await call(s, "download", {"dataset_id": "hemibrain"})
@@ -112,7 +137,7 @@ async def main(server_cmd: list[str]) -> int:
                 ("describe_dataset", {"dataset_id": "hemi-brain"}, "Did you mean: hemibrain"),
                 ("query_facets", {"dataset_id": "hemibrain", "sql": "SELECT brain_regions FROM facets"}, "Available columns"),
                 ("query", {"dataset_id": "xenium-mouse-ileum", "sql": "SELECT * FROM read_csv('/etc/hosts')"}, "disabled"),
-                ("count_features", {"dataset_id": "hemibrain", "bbox_um": [0, 0, 1, 1]}, "query_facets"),
+                ("count_features", {"dataset_id": "hemibrain", "bbox_um": [0, 0, 1, 1]}, "zmin"),   # a 3D box needs six numbers
             ]:
                 text = await call(s, tool, args, expect_error=True)
                 check(needle in str(text), f"{tool} error lacks {needle!r}: {str(text)[:160]}")
@@ -120,7 +145,7 @@ async def main(server_cmd: list[str]) -> int:
     if failures:
         print(f"\nHOST SMOKE FAILED ({len(failures)}):\n  - " + "\n  - ".join(failures))
         return 1
-    print("\nHOST SMOKE OK: both demo flows ran through the MCP stdio protocol against the live catalog.")
+    print("\nHOST SMOKE OK: the three demo flows ran through the MCP stdio protocol against the live catalog.")
     return 0
 
 

@@ -5,13 +5,23 @@ http(s) (cached to a local dir) or reads a local build dir (`file://` / plain pa
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
+import re
+import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import cost
+
 DEFAULT_JSON_TTL_S = 24 * 3600.0
+
+
+def _tmp_path(final: Path) -> Path:
+    """A unique sibling temp name (``<name>.part.<pid>.<hex>``) so concurrent writers never share one."""
+    return final.with_name(f"{final.name}.part.{os.getpid()}.{secrets.token_hex(4)}")
 
 
 def default_cache_dir(host: str) -> Path:
@@ -67,10 +77,13 @@ class CatalogClient:
         """Bytes of a catalog-relative path (e.g. ``fetch("datasets", id, "tilejson.json")``)."""
         rel = self._rel(parts)
         if not self.is_http:
-            return (self._local_root / rel).read_bytes()
+            body = (self._local_root / rel).read_bytes()
+            cost.add(len(body), "remote")
+            return body
         cached = self.cache_dir / rel
         have = cached.is_file()
         if have and (time.time() - cached.stat().st_mtime) < self.json_ttl_s:
+            cost.add(0, "cache")
             return cached.read_bytes()
         import httpx  # lazy: file:// dev/tests need no network/httpx
         try:
@@ -78,12 +91,18 @@ class CatalogClient:
             resp.raise_for_status()
         except httpx.HTTPError:
             if have:  # expired but unreachable: a stale catalog beats no catalog
+                cost.add(0, "cache")
                 return cached.read_bytes()
             raise
         cached.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cached.with_name(cached.name + ".part")
-        tmp.write_bytes(resp.content)
-        os.replace(tmp, cached)
+        tmp = _tmp_path(cached)
+        try:
+            tmp.write_bytes(resp.content)
+            os.replace(tmp, cached)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        cost.add(len(resp.content), "remote", http=True)
         return resp.content
 
     def fetch_json(self, *parts: str) -> dict:
@@ -103,13 +122,13 @@ class CatalogClient:
 
     def download_file(self, rel_parts, out_path) -> int:
         """Stream a (possibly large) leaf file to ``out_path`` (http GET or local copy); returns bytes
-        written. Atomic: the data goes to ``<out_path>.part`` and is renamed only when complete, so an
+        written. Atomic: the data goes to a unique ``<out_path>.part.*`` temp file and is renamed only when complete, so an
         interrupted download never leaves a truncated file under the final name. Unlike ``fetch`` this
         does not hold the body in memory or use the JSON cache (parquet leaves are served uncompressed)."""
         rel = self._rel(rel_parts)
         out = Path(out_path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.name + ".part")
+        tmp = _tmp_path(out)
         try:
             if not self.is_http:
                 with open(self._local_root / rel, "rb") as src, open(tmp, "wb") as fh:
@@ -125,6 +144,7 @@ class CatalogClient:
                             fh.write(chunk)
             size = tmp.stat().st_size
             os.replace(tmp, out)
+            cost.add(size, "remote", http=self.is_http)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
@@ -181,6 +201,24 @@ class CatalogClient:
     def descriptor(self, dataset_id: str) -> dict:
         """The per-dataset muDM TileModel descriptor (assets[] + TileLayer schema + multiscale coords)."""
         return self.fetch_json("datasets", dataset_id, "tilejson.json")
+
+    def revision(self, dataset_id: str, descriptor: dict | None = None) -> str:
+        """The revision of one dataset: what every local cache of it is tied to. The descriptor's non-empty
+        ``"mudm:revision"`` as text, each character outside ``[A-Za-z0-9._-]`` replaced by ``_``, cut to 40
+        characters; otherwise the first 12 hex characters of the SHA-256 of the descriptor as canonical JSON.
+        (A declared value made only of dots would name a directory outside the cache's own, so it falls back
+        to the digest too.) ``descriptor`` spares a caller that holds it a second read. A change is noticed
+        when the descriptor is next read: at once for a local-directory catalog, within ``json_ttl_s`` for an
+        HTTP one."""
+        if descriptor is None:
+            descriptor = self.descriptor(dataset_id)
+        declared = descriptor.get("mudm:revision")
+        if declared is not None and str(declared) != "":
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(declared))[:40]
+            if safe.strip("."):
+                return safe
+        canonical = json.dumps(descriptor, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
     def croissant(self, dataset_id: str) -> dict:
         """The derived Croissant JSON-LD (schema.org/Dataset + cr:)."""

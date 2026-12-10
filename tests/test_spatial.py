@@ -1,12 +1,9 @@
 """count_features: micrometre boxes over stored-pixel geometry (offline `site` fixture)."""
-import struct
-
-import numpy as np
-import pyarrow as pa
 import pytest
 
+from mudm_mcp import spatial
 from mudm_mcp.catalog_client import CatalogClient
-from mudm_mcp.spatial import _centroid_sums, count_features
+from mudm_mcp.spatial import count_features
 
 
 def _c(site, tmp_path):
@@ -39,8 +36,11 @@ def test_count_merges_features_split_across_tiles(site, tmp_path):
 def test_count_other_layer(site, tmp_path):
     r = count_features(_c(site, tmp_path), "demo2d", layer="nuclei", zoom=1, bbox_um=[0, 0, 50, 50])
     assert r["layer"] == "nuclei" and r["count"] == 2
-    with pytest.raises(ValueError, match="available: cells"):
-        count_features(_c(site, tmp_path), "demo2d", layer="nuclei")          # zoom 0 has cells only
+    # the layer is chosen first: its coarsest zoom is 1 (nuclei have no zoom 0)
+    r = count_features(_c(site, tmp_path), "demo2d", layer="nuclei", bbox_um=[0, 0, 50, 50])
+    assert r["zoom"] == 1 and r["count"] == 2
+    with pytest.raises(ValueError, match="no files at zoom 0.*exists at zooms: 1"):
+        count_features(_c(site, tmp_path), "demo2d", layer="nuclei", zoom=0)
 
 
 def test_count_group_by_tag(site, tmp_path):
@@ -67,33 +67,26 @@ def test_count_outside_bounds_explains(site, tmp_path):
     assert r["count"] == 0 and "No centroid falls in the box" in r["note"] and "pixels" not in r["note"]
 
 
-def test_count_respects_download_gate(site, tmp_path):
+def test_count_respects_the_index_gate(site, tmp_path):
+    from mudm_mcp import index, levels
     c = _c(site, tmp_path)
+    r = count_features(c, "demo2d", bbox_um=[0, 0, 1000, 1000], max_bytes=10)
+    assert r["status"] == "needs_confirmation"
+    assert index.get_index(c, levels.open_level(c, "demo2d"), build=False) is None
     r = count_features(c, "demo2d", max_bytes=10)
-    assert r["status"] == "needs_confirmation" and not (tmp_path / "cache").exists()
-    assert count_features(c, "demo2d", max_bytes=10, confirm_large=True)["count"] == 4
+    assert r["status"] == "ok" and r["count"] == 4 and r["extent_um"] is None
+    assert "extent_um was not computed" in r["note"]
+    assert index.get_index(c, levels.open_level(c, "demo2d"), build=False) is None
+    r = count_features(c, "demo2d", max_bytes=10, confirm_large=True)
+    assert r["count"] == 4 and len(r["extent_um"]) == 4
 
 
-def test_count_rejects_3d_and_points_to_facets(site, tmp_path):
-    with pytest.raises(ValueError, match="2D datasets only.*query_facets"):
-        count_features(_c(site, tmp_path), "demo3d", bbox_um=[0, 0, 1, 1])
-
-
-@pytest.mark.parametrize("typ", [pa.large_binary(), pa.binary()])
-def test_centroid_sums_handles_empty_null_sliced_and_ragged(typ):
-    tri = struct.pack("<6f", 0, 0, 3, 0, 0, 3)
-    pt = struct.pack("<2f", 5, 7)
-    arr = pa.array([tri, b"", None, pt, tri], typ)
-    sums, counts = _centroid_sums(arr, 2)
-    assert counts.tolist() == [3, 0, 0, 1, 3]
-    assert sums.tolist() == [[3, 3], [0, 0], [0, 0], [5, 7], [3, 3]]
-    s2, c2 = _centroid_sums(arr.slice(3), 2)                     # sliced arrays keep a buffer offset
-    assert c2.tolist() == [1, 3] and s2.tolist() == [[5, 7], [3, 3]]
-    ragged = pa.array([tri + b"\x00\x00", pt], typ)               # 2 stray bytes after the last whole vertex
-    s3, c3 = _centroid_sums(ragged, 2)
-    assert c3.tolist() == [3, 1] and s3.tolist() == [[3, 3], [5, 7]]
-    assert _centroid_sums(pa.array([], typ), 2)[1].tolist() == []
-    assert np.all(_centroid_sums(pa.array([None, b""], typ), 2)[0] == 0)
+def test_count_reads_no_attribute_table(site, tmp_path):
+    from mudm_mcp import cost
+    with cost.track() as spent:
+        assert count_features(_c(site, tmp_path), "demo2d")["count"] == 4
+    assert isinstance(spent.as_dict(0.0)["bytes_fetched"], int)            # no read of unknown size
+    assert not (tmp_path / "cache" / "demo2d" / "index" / "attributes.json").exists()
 
 
 @pytest.mark.live
@@ -107,3 +100,77 @@ def test_live_units_calibration(dataset, tmp_path):
     (x0, y0, x1, y1), (bx0, by0, bx1, by1) = r["extent_um"], r["bounds_um"]
     assert bx0 - 1 <= x0 and by0 - 1 <= y0 and x1 <= bx1 + 1 and y1 <= by1 + 1
     assert (x1 - x0) > 0.5 * (bx1 - bx0)          # and they fill it: the unit factor is not too small
+
+
+# --- 3D regions, attribute groups, levels (Task 9) -------------------------------------------------
+def test_count_3d_region_and_group_by_attribute(site, tmp_path):
+    c = CatalogClient(site, tmp_path / "cache")
+    r = spatial.count_features(c, "demo3d", bbox_um=[0, -1, -1, 3.5, 1, 1], group_by="cell_type")
+    assert (r["count"], r["total_features"], r["mode"]) == (3, 5, "intersects")
+    assert r["groups"] == {"KCg-m": 2, "KCab-s": 1} and len(r["extent_um"]) == 6
+    assert r["level"]["zoom"] == 0 and r["count_distinct_links"] == 3 and r["region"]["mode"] == "intersects"
+
+
+def test_count_on_an_incomplete_level_says_so(site, tmp_path):
+    r = spatial.count_features(CatalogClient(site, tmp_path / "cache"), "sparse3d")
+    assert r["total_features"] == 2 and r["level"]["complete"] is False
+    assert "Zoom 0 holds 2 of 3 features" in r["note"]
+
+
+@pytest.mark.parametrize("ds,box,msg", [
+    ("demo3d", [0, 0, 1, 1], r"\[xmin, ymin, zmin, xmax, ymax, zmax\]"),
+    ("demo2d", [0, 0, 0, 1, 1, 1], r"\[xmin, ymin, xmax, ymax\]"),
+    ("demo2d", [5, 5, 1, 1], "xmin <= xmax"),
+])
+def test_bad_boxes(site, tmp_path, ds, box, msg):
+    with pytest.raises(ValueError, match=msg):
+        spatial.count_features(CatalogClient(site, tmp_path / "cache"), ds, bbox_um=box)
+
+
+def test_box_outside_the_data_says_where_the_data_is(site, tmp_path):
+    r = spatial.count_features(CatalogClient(site, tmp_path / "cache"), "demo3d", bbox_um=[900, 900, 900, 950, 950, 950])
+    assert r["count"] == 0 and "outside the data" in r["note"] and "micrometres" in r["note"]
+
+
+def test_count_without_link_has_no_distinct_links(site, tmp_path):
+    r = spatial.count_features(CatalogClient(site, tmp_path / "cache"), "anatomy3d")
+    assert r["count_distinct_links"] is None and r["mode"] is None and r["region"] is None
+
+
+def test_count_2d_reports_mode_and_level(site, tmp_path):
+    r = count_features(_c(site, tmp_path), "demo2d", bbox_um=[0, 0, 50, 50])
+    assert r["mode"] == "centroid" and r["level"]["zoom"] == 0 and r["region"]["mode"] == "centroid"
+    assert r["count_distinct_links"] == 2 and "centroid" in r["method"]
+
+
+def test_a_plain_count_does_not_build_the_index(site, tmp_path, monkeypatch):
+    from mudm_mcp import index, levels
+    c = _c(site, tmp_path)
+    monkeypatch.setattr(spatial, "UNASKED_INDEX_MAX_BYTES", 1)
+    r = spatial.count_features(c, "demo3d")
+    assert (r["count"], r["total_features"], r["count_distinct_links"], r["extent_um"]) == (5, 5, 5, None)
+    assert "A call with bbox_um builds it." in r["note"]
+    assert index.get_index(c, levels.open_level(c, "demo3d"), build=False) is None
+    plain = spatial.count_features(c, "demo3d", group_by="cell_type")["groups"]
+    monkeypatch.undo()
+    other = CatalogClient(site, tmp_path / "cache2")
+    assert spatial.count_features(other, "demo3d", group_by="cell_type")["groups"] == plain
+
+
+@pytest.mark.parametrize("ds", ["demo2d", "demo3d"])
+def test_both_paths_agree(site, tmp_path, monkeypatch, ds):
+    with monkeypatch.context() as m:
+        m.setattr(spatial, "UNASKED_INDEX_MAX_BYTES", 1)
+        without = spatial.count_features(CatalogClient(site, tmp_path / "a"), ds)
+    with_ix = spatial.count_features(CatalogClient(site, tmp_path / "b"), ds)
+    assert without["extent_um"] is None and with_ix["extent_um"] is not None
+    for k in ("count", "total_features", "count_distinct_links", "level"):
+        assert without[k] == with_ix[k]
+
+
+def test_footers_are_read_once(site, tmp_path, monkeypatch):
+    from mudm_mcp import levels
+    asked, real = [], levels.read_footers
+    monkeypatch.setattr(levels, "read_footers", lambda con, level, parts: (asked.extend(parts), real(con, level, parts))[1])
+    spatial.count_features(_c(site, tmp_path), "demo3d", bbox_um=[0, -1, -1, 3.5, 1, 1])
+    assert asked and len(asked) == len(set(asked))
