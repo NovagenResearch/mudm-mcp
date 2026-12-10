@@ -102,7 +102,8 @@ datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times an
 - Models sometimes add up a result table themselves and slip by one; ask for totals in the SQL (`sum(...)`).
 - The first 3D region question (`count_features` with a six-number box) on FlyWire and hemibrain asks to confirm a
   read of 1,541,184,661 and 2,535,635,293 bytes. MANC did not ask (170,640,451 bytes).
-- SQL cannot filter on coordinates, because geometry is muDM binary; use `bbox_um`.
+- SQL cannot read vertices, because geometry is muDM binary; use `bbox_um`. Where an attribute table lists
+  bounding-box columns (`x_min_um` and the like, in micrometres), `query_facets` can filter on those.
 - The finest levels of large connectomes are not scanned without confirmation: `get_lod` with a selection holds
   them back.
 - The coarsest level of `banc` and `malecns` lacks a few features (8 of 134,942 and 127 of 176,570), and results

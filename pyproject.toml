@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mudm-mcp"
-version = "0.2.1"
+version = "0.2.2"
 description = "Local MCP server to discover, access, and locally analyze the muDM static spatial-data catalog."
 readme = "README.md"
 authors = [{ name = "Bengt Ljungquist" }]

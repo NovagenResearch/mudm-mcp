@@ -20,9 +20,12 @@ from .units import resolve_units
 _FACET_KEYS = ("organism", "sex", "technique", "prep", "condition", "tissue")
 _SUMMARY_KEYS = ("id", "label", "kind", "organism", "technique", "tissue", "feature_count")
 _SEARCH_KEYS = ("id", "label", "summary", "organism", "technique", "tissue", "condition", "sex", "prep")
-_DECODE_NOTE = ("features.parquet is muDM binary tile geometry (NOT GeoParquet/WKB): SQL cannot filter on "
-                "coordinates. Select a region with bbox_um in count_features or get_geometry, read vertices with "
-                "get_geometry, or decode with mudm_mcp.geometry.decode_geometry.")
+_DECODE_NOTE = ("features.parquet is muDM binary tile geometry (NOT GeoParquet/WKB): SQL cannot read its "
+                "vertices. Select a region with bbox_um in count_features or get_geometry, read vertices with "
+                "get_geometry, or decode with mudm_mcp.geometry.decode_geometry. Where describe_dataset lists "
+                "bounding-box columns in an attribute table (x_min_um, y_min_um, x_max_um, y_max_um, x_center_um, "
+                "y_center_um; in 3D also z_min_um, z_max_um, z_center_um; all in micrometres), SQL in "
+                "query_facets can filter on them.")
 # Common names people type that the catalog's Latin binomials do not contain.
 _COMMON_NAMES = {"mus musculus": "mouse", "homo sapiens": "human",
                  "drosophila melanogaster": "fly fruit-fly fruitfly drosophila"}

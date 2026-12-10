@@ -52,7 +52,10 @@ every feature (some datasets subsample points or drop features at coarse levels)
 coarse level of a 3D dataset is approximate, and the result says so.
 
 Rules.
-- SQL cannot filter on coordinates, because geometry is muDM binary. Use bbox_um in micrometres.
+- Geometry is muDM binary, so SQL cannot read vertices. Some attribute tables carry each feature's
+  bounding box and its centre in micrometres: x_min_um, y_min_um, x_max_um, y_max_um, x_center_um,
+  y_center_um, and in 3D z_min_um, z_max_um, z_center_um. Where describe_dataset lists these columns,
+  query_facets can filter and sort on them in SQL. Otherwise use bbox_um in micrometres.
 - "link" is the value that joins geometry rows to the attribute table. Results show it typed like the
   table's column. A count of features is not always a count of cells or neurons; count_distinct_links and
   n_distinct_links give the latter.
@@ -261,6 +264,11 @@ def query_facets(dataset_id: str, sql: str, facet: str | None = None, max_rows: 
     - CODEX, CosMx, MERSCOPE, MIBI, ``markers``, one row per cell and one column per marker or gene.
     Numbers stored as text are exposed as BIGINT or DOUBLE; ``casts`` and ``unparsed`` in the result say
     which columns and how many values did not parse.
+    Position: some tables carry each feature's bounding box and its centre in micrometres (x_min_um,
+    y_min_um, x_max_um, y_max_um, x_center_um, y_center_um; in 3D also z_min_um, z_max_um, z_center_um;
+    a 2D table may hold the nucleus box under the prefix nucleus_). describe_dataset names each table and
+    its columns. Where these columns are listed, SQL selects by region, distance or nearest centre, such
+    as WHERE x_max_um >= 100 AND x_min_um <= 200 for boxes that overlap x from 100 to 200.
     Example: query_facets("hemibrain", "SELECT cell_type, count(*) AS n FROM facets GROUP BY 1 ORDER BY n DESC")
 
     Returns ``rows``, the real ``schema`` of the file, ``truncated`` and the file's ``source``. Fetches the
@@ -337,7 +345,8 @@ def query(dataset_id: str, sql: str, max_rows: int = 200, zoom: int | str | None
     ``facets`` is the attribute table when the dataset has one, and ``link`` is typed like its link column,
     so ``features f JOIN facets fa ON f.link = fa.body_id`` works; ``join_hint`` names the join.
     ``geometry_columns=true`` adds n_vertices, n_triangles and n_bytes per row, which reads the level's
-    geometry once. Coordinates cannot be filtered in SQL; use bbox_um in get_geometry or count_features.
+    geometry once. Vertex coordinates cannot be filtered in SQL; use bbox_um in get_geometry or
+    count_features, or in query_facets the bounding-box columns of an attribute table that has them.
     Example: query("hemibrain", "SELECT count(DISTINCT f.feature_id) FROM features f JOIN facets fa ON
     f.link = fa.body_id WHERE fa.cell_type LIKE 'KC%'")
 

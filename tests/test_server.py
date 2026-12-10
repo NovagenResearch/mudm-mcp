@@ -20,7 +20,7 @@ def test_server_is_mcp2_with_version_and_instructions():
     import mudm_mcp
     from mudm_mcp import server
     assert isinstance(server.mcp, MCPServer)
-    assert mudm_mcp.__version__ == "0.2.1"
+    assert mudm_mcp.__version__ == "0.2.2"
     assert "search_datasets" in server.INSTRUCTIONS and len(server.INSTRUCTIONS.splitlines()) <= 60
 
 
@@ -199,6 +199,26 @@ def test_server_cost_is_measured_over_http(http_site, tmp_path, monkeypatch):
     r = server.search_features("kc")
     assert r["cost"]["bytes_estimated"] is False and r["cost"]["bytes_fetched"] == http_site.bytes_sent
 
+
+
+def test_text_says_where_sql_can_filter_on_position():   # 0.2.2: text only
+    """Attribute tables of some datasets carry each feature's box and centre in micrometres, so the text an
+    agent is shown no longer says that SQL cannot filter on coordinates, and it names the columns."""
+    from mudm_mcp import server, tools
+    d = {n: " ".join(t.description.split()) for n, t in _tools().items()}
+    instructions = " ".join(server.INSTRUCTIONS.split())
+    for text in (instructions, d["query"], d["query_facets"], tools._DECODE_NOTE):
+        assert "SQL cannot filter on coordinates" not in text
+        assert "Coordinates cannot be filtered in SQL" not in text
+    box = ("x_min_um", "y_min_um", "x_max_um", "y_max_um", "x_center_um", "y_center_um",
+           "z_min_um", "z_max_um", "z_center_um")
+    for text in (instructions, d["query_facets"], tools._DECODE_NOTE):
+        for column in box:
+            assert column in text, column
+        assert "describe_dataset" in text and "micrometres" in text
+    assert "cannot read vertices" in instructions and "bbox_um" in instructions   # what still holds
+    assert "query_facets" in d["query"] and "bbox_um" in d["query"]
+    assert "nucleus_" in d["query_facets"]
 
 
 def test_descriptions_name_no_fixture_dataset():   # M4

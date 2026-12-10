@@ -97,8 +97,13 @@ reports the stored unit and the factor to micrometres, and every tool argument o
 micrometres, already converted.
 
 **Geometry is not GeoParquet.** Feature geometry is muDM binary tile geometry (packed float32 vertices), so SQL
-cannot filter on coordinates. Use `bbox_um` in `count_features` or `get_geometry` for regions and
+cannot read vertices. Use `bbox_um` in `count_features` or `get_geometry` for regions and
 `sample_patches` for patches; `get_access` returns a three-line Python snippet for decoding it yourself.
+
+**Bounding boxes in SQL.** The attribute tables of some datasets carry each feature's bounding box and its
+centre in micrometres: `x_min_um`, `y_min_um`, `x_max_um`, `y_max_um`, `x_center_um`, `y_center_um`, and in 3D
+`z_min_um`, `z_max_um`, `z_center_um` (a 2D table may hold the nucleus box under the prefix `nucleus_`). Where
+`describe_dataset` lists these columns, `query_facets` can select by region, distance or nearest centre in SQL.
 
 **Levels.** `query`, `get_geometry`, `get_lod`, `count_features` and `sample_patches` read one level of one
 layer. The layer is chosen first; the default zoom is the coarsest level that layer has (`get_lod` without
