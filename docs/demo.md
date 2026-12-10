@@ -4,8 +4,9 @@ A warm-up and three short flows that show an AI assistant discovering and queryi
 `mudm-mcp`. It takes about ten minutes. You type the prompts; the assistant picks the tools. The wording of its
 answers varies from run to run, but the numbers below should not. The times and byte counts were measured against
 the live catalog (`https://ngrf.mudm.io`) on 2026-12-02, running the calls in this order on one new, empty cache;
-they are the `cost` of each call. The answers (769 cells; 1,846 Kenyon cells; the top five genes) are unchanged
-since 2026-11-09. Further measurements are in [`measurements-0.2.md`](measurements-0.2.md).
+they are the `cost` of each call. The answers were checked again on 2026-12-10, after the catalog grew to 125
+datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times and byte counts are still those of
+2026-12-02. Further measurements are in [`measurements-0.2.md`](measurements-0.2.md).
 
 ## Before you start
 
@@ -23,8 +24,8 @@ since 2026-11-09. Further measurements are in [`measurements-0.2.md`](measuremen
 **Prompt:** *I'm new to muDM. What kinds of data does it have, and which human breast cancer dataset has the most cells?*
 
 - Expected calls: `search_datasets()` then `search_datasets(organism="human", tissue="breast", sort="size")`
-- Result: 102 datasets (94 2D spatial omics, 8 3D); 75 human, 21 mouse, 6 *Drosophila*. The largest human breast
-  dataset is `xenium-breast-cancer-prime5k` with 712,682 cells.
+- Result: 125 datasets (117 2D spatial omics, 8 3D); 93 human, 24 mouse, 6 *Drosophila*, 1 macaque, 1 rat. The
+  largest human breast dataset is `visium-hd-breast-cancer` with 1,466,755 features.
 - Cost: the first call fetches the catalog index (141,825 bytes, 0.14 s); the second fetches nothing.
 
 ## Flow A: find a dataset, describe it, count cells in a region
@@ -32,18 +33,18 @@ since 2026-11-09. Further measurements are in [`measurements-0.2.md`](measuremen
 **Prompt 1:** *Find a mouse brain spatial transcriptomics dataset in muDM.*
 
 - Expected call: `search_datasets(q="mouse brain")`
-- Result: 15 datasets, among them `xenium-mouse-brain-coronal`, `merscope-mouse-brain`, `visium-hd-mouse-brain`.
+- Result: 16 datasets, among them `xenium-mouse-brain-coronal`, `merscope-mouse-brain`, `visium-hd-mouse-brain`.
 
 **Prompt 2:** *Describe the Xenium mouse brain coronal section.*
 
 - Expected call: `describe_dataset("xenium-mouse-brain-coronal")` (2,193,921 bytes, 2.31 s)
-- Points to bring out: 131,889 cells; layers `cells`, `nuclei`, `transcripts`; vertices stored in pixels,
+- Points to bring out: 130,870 cells; layers `cells`, `nuclei`, `transcripts`; vertices stored in pixels,
   0.2125 µm each; an `expression` facet table (cell_id, gene, count); sizes per zoom level.
 
 **Prompt 3:** *How many cells are in the 500 µm square from (2000, 2000) to (2500, 2500)?*
 
 - Expected call: `count_features("xenium-mouse-brain-coronal", bbox_um=[2000, 2000, 2500, 2500])`
-- Result: **769** of 131,889 cells (1.35 s and 10,448,114 bytes on the first call).
+- Result: **762** of 130,870 cells (1.35 s and 10,448,114 bytes on the first call).
 - What it shows: the box is in micrometres although the file stores pixels; the tool converts.
 
 **Optional prompt 4:** *Which genes have the most transcripts in that section?*
@@ -110,8 +111,6 @@ since 2026-11-09. Further measurements are in [`measurements-0.2.md`](measuremen
   found 5 of 43 and 5 of 44 files; the others answer 403); tools that read every file of a finer level fail on
   them. Their coarsest level is one file and works, but holds 696 of 795 and 665 of 761 features.
 - `transcripts` layers exist only at the four finest zooms and are subsampled below full resolution.
-- A count of features is not always a count of cells (Xenium mouse brain: 131,889 features, 130,870 distinct cell
-  ids); `count_distinct_links` and `n_distinct_links` count the linked entities.
 - The first full-resolution selection on a large connectome reads that level's skeleton once: for
   `get_geometry("manc-full", feature_ids=[10000, 10001], zoom="max")` the first call took 11.45 s and fetched
   327,888,833 bytes, a repeat 1.90 s and 99,962,426 bytes.
@@ -126,8 +125,8 @@ since 2026-11-09. Further measurements are in [`measurements-0.2.md`](measuremen
   MIBI, CosMx and Visium, so `search_features` reports its entries as kind `listed`. Cell types of CODEX, MIBI and
   CosMx live only in feature tags, so `search_features` gives no counts for them (`count_features` with `group_by`
   does).
-- A geometry read of a large column arrives in 256 KiB requests (36 requests for 9 MB, measured on 2026-12-02 with a separate script),
-  which costs round trips on a slow link.
+- A geometry read of a large column arrives in 64 KiB requests (142 requests for the 9 MB of the Flow A box count,
+  measured on 2026-12-10), which costs round trips on a slow link.
 - The attribute-table gate is an upper estimate. On the six attribute tables above 500 MB (counted on 2026-12-02), a query
   that filters a sorted column asks for confirmation although it would fetch little.
 - A level listing with a selection (`get_lod` with `where`) reads a skeleton and geometry at every level and can

@@ -169,13 +169,13 @@ def test_http_connections_use_the_block_size(http_site, tmp_path):
     con = levels.connect(level)
     try:
         assert int(con.execute("SELECT current_setting('external_file_cache_remote_max_block_size')")
-                   .fetchone()[0]) == 262144
+                   .fetchone()[0]) == levels.REMOTE_BLOCK_BYTES == 65536
     finally:
         con.close()
     con = sandbox.open_views({"t": {"source": level.sources[0]}})
     try:
         assert int(con.execute("SELECT current_setting('external_file_cache_remote_max_block_size')")
-                   .fetchone()[0]) == 262144
+                   .fetchone()[0]) == levels.REMOTE_BLOCK_BYTES == 65536
     finally:
         con.close()
 

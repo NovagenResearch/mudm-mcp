@@ -266,15 +266,17 @@ def sql_literal(text: str) -> str:
     return "'" + str(text).replace("'", "''") + "'"
 
 
-REMOTE_BLOCK_BYTES = 262_144
+REMOTE_BLOCK_BYTES = 65_536
 
 
 def prepare_http(con) -> bool:
     """What a DuckDB connection needs after ``LOAD httpfs``, before its first HTTP read and before any lock of
     its configuration: a remote block of ``REMOTE_BLOCK_BYTES``, then ``cost.watch(con)`` (returned). DuckDB
-    fetches a remote file smaller than its default 2 MiB block whole on any read, a footer read included
-    (live: 96 footers of a 120 MB level cost 98 MB); with 256 KiB blocks a footer read costs the footer plus
-    about 20 KB."""
+    fetches a remote file smaller than its block whole on any read, a footer read included. With the default
+    2 MiB block, 96 footers of a 120 MB level cost 98 MB (live, 2026-12-02). With 256 KiB blocks, the 2026-12-05
+    build of ``xenium-mouse-brain-coronal`` (851 leaves, many under 256 KiB) cost 59 MB for ``get_lod`` on an
+    empty cache; with 64 KiB blocks, 7.8 MB. A smaller block means more requests for a large column read
+    (MANC motor neurons: 3.7 to 3.9 s at 256 KiB, 4.6 to 4.7 s at 64 KiB, 2026-12-10)."""
     import duckdb  # lazy
 
     try:
