@@ -86,7 +86,8 @@ result is `needs_confirmation` with the estimate. Catalog files, footers and the
 largest such skeleton in the catalog on 2026-12-02 was 72 MB); their bytes count toward the 500 MB. Estimates
 are approximate: a skeleton read has measured up to 1.38 times its estimate, so a call can pass 500 MB by the
 error of its last estimate. The table above lists what each tool stores. Measurements were made with DuckDB
-2.0.0; the server caps the remote block size at 256 KiB where the DuckDB build knows that setting.
+2.0.0 and a remote block size of 256 KiB; the server now caps the remote block size at 64 KiB where the
+DuckDB build knows that setting, so footer reads of leaves under 256 KiB fetch less than measured here.
 
 ## Things worth knowing
 

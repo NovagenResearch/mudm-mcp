@@ -935,7 +935,7 @@ def test_over_http_a_read_by_tag_whose_files_fit_the_limit_keeps_reading_ahead(h
     found = regions.count_points(c, _level(c), box, group_by="gene_name")   # the default limit: the files fit whole
     assert found["count"] == int(inside(box).sum()) + int(dense_inside(box, DENSE).sum())
     assert found["files_read"] == 3 and http_site.bytes_sent <= sum(leaf.stat().st_size for leaf in leaves)
-    assert 0 < _dense_requests(http_site, parts) < 20               # 42 without reading ahead (DuckDB 2.0.0)
+    assert 0 < _dense_requests(http_site, parts) < 30               # 18 with 64 KiB blocks (9 with 256 KiB); 42 without reading ahead
 
 
 def test_over_http_row_groups_that_are_all_read_are_read_ahead(http_site, tmp_path):
@@ -949,7 +949,7 @@ def test_over_http_row_groups_that_are_all_read_are_read_ahead(http_site, tmp_pa
     found = regions.count_points(c, _level(c), box, group_by="gene_name", max_bytes=10, confirm_large=True)
     assert found["count"] == int(inside(box).sum()) + int(dense_inside(box, DENSE).sum())
     assert found["files_read"] == 3 and http_site.bytes_sent <= 1.1 * whole     # over the limit, and nothing skipped
-    assert 0 < _dense_requests(http_site, parts) < 80               # 39 with DuckDB 2.0.0; 261 without reading ahead
+    assert 0 < _dense_requests(http_site, parts) < 80               # 52 with 64 KiB blocks (38 with 256 KiB); 261 without reading ahead
 
 
 def test_over_http_a_read_that_skips_little_keeps_reading_ahead(http_site, tmp_path):
@@ -963,7 +963,8 @@ def test_over_http_a_read_that_skips_little_keeps_reading_ahead(http_site, tmp_p
     http_site.reset()
     found = regions.count_points(c, _level(c), box, group_by="gene_name", max_bytes=est)   # no room for the files whole
     assert found["count"] == int(inside(box).sum()) + int(dense_inside(box, DENSE).sum())
-    assert http_site.bytes_sent <= 1.1 * est and 0 < _dense_requests(http_site, parts) < 20
+    assert http_site.bytes_sent <= 1.1 * est
+    assert 0 < _dense_requests(http_site, parts) < 45               # 28 with 64 KiB blocks (9 with 256 KiB); 62 without reading ahead
 
 
 def test_over_http_a_count_without_a_tag_keeps_reading_ahead(http_site, tmp_path):
@@ -977,7 +978,7 @@ def test_over_http_a_count_without_a_tag_keeps_reading_ahead(http_site, tmp_path
     found = regions.count_points(c, _level(c), box, max_bytes=est)  # no room for the files whole
     assert found["count"] == int(inside(box).sum()) + int(dense_inside(box, DENSE).sum())
     assert http_site.bytes_sent <= 1.1 * est                        # the ids and points are fetched exactly
-    assert 0 < _dense_requests(http_site, parts) < 30               # 9 with DuckDB 2.0.0; 98 without reading ahead
+    assert 0 < _dense_requests(http_site, parts) < 30               # 17 with 64 KiB blocks (9 with 256 KiB); 98 without reading ahead
 
 
 def test_over_http_a_file_of_one_row_group_is_read_ahead_as_before(http_site, tmp_path):
@@ -987,7 +988,7 @@ def test_over_http_a_file_of_one_row_group_is_read_ahead_as_before(http_site, tm
     http_site.reset()
     found = regions.count_points(c, _level(c), box, group_by="gene_name", max_bytes=10, confirm_large=True)
     assert found["count"] == int(inside(box).sum()) + int(dense_inside(box, DENSE).sum())
-    assert 0 < _dense_requests(http_site, parts) < 20               # 9 with DuckDB 2.0.0; 42 without reading ahead
+    assert 0 < _dense_requests(http_site, parts) < 36               # 28 with 64 KiB blocks (9 with 256 KiB); 42 without reading ahead
 
 
 def test_a_duckdb_build_without_the_setting_reads_as_it_reads():
