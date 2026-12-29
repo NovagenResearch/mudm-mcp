@@ -190,3 +190,35 @@ def test_live_large_attribute_tables_ask_first(srv):
 def test_live_biggest_response_fits(srv):
     r = srv.query_facets("codex-bone-marrow", "SELECT * FROM facets", max_rows=5000)
     assert size(r) <= BUDGET
+
+
+NEURONS = """SELECT t.entry, count(DISTINCT t.subject_label) AS n FROM ties t
+WHERE t.aspect = 'cell type' AND t.level = 'value' AND t.predicate_id IN ('skos:exactMatch', 'skos:broadMatch')
+  AND (t.object_id = 'CL:0000617'
+       OR t.object_id IN (SELECT term FROM ancestors WHERE ancestor = 'CL:0000617' AND path = 'is_a'))
+GROUP BY 1 ORDER BY n DESC"""
+
+
+def test_ontology_tables_answer_by_meaning(fresh_srv):
+    """GABAergic neurons, whatever each dataset calls them. No number of an edition is fixed here."""
+    r = fresh_srv.query_ontology(NEURONS)
+    if r.get("status") == "no_edition":
+        pytest.skip(r["ontology"]["note"])
+    entries = {row[0] for row in r["rows"]}
+    assert "hemibrain" in entries
+    assert entries <= {e["id"] for e in fresh_srv._client.entries()}
+    assert r["ontology"]["edition"] and r["ontology"]["state"] and r["ontology"]["note"]
+    assert r["cost"]["bytes_estimated"] is False and 0 < r["cost"]["bytes_fetched"] < 5_000_000
+    assert size(r) <= BUDGET
+
+
+def test_an_ontology_row_leads_to_its_cells(srv):
+    r = srv.query_ontology("SELECT file, field, subject_label FROM ties WHERE entry = 'hemibrain' "
+                           "AND aspect = 'cell type' AND level = 'value' ORDER BY ALL LIMIT 1")
+    if r.get("status") == "no_edition":
+        pytest.skip(r["ontology"]["note"])
+    file, field, word = r["rows"][0]
+    word = word.replace("'", "''")
+    cells = srv.query_facets("hemibrain", f"SELECT count(*) FROM facets WHERE \"{field}\" = '{word}'",
+                             facet=file.removesuffix(".parquet"))
+    assert cells["rows"][0][0] > 0

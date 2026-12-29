@@ -1,12 +1,12 @@
 # Demo script
 
-A warm-up and three short flows that show an AI assistant discovering and querying muDM data through
+A warm-up and four short flows that show an AI assistant discovering and querying muDM data through
 `mudm-mcp`. It takes about ten minutes. You type the prompts; the assistant picks the tools. The wording of its
 answers varies from run to run, but the numbers below should not. The times and byte counts were measured against
 the live catalog (`https://ngrf.mudm.io`) on 2026-12-02, running the calls in this order on one new, empty cache;
 they are the `cost` of each call. The answers were checked again on 2026-12-10, after the catalog grew to 125
 datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times and byte counts are still those of
-2026-12-02. Further measurements are in [`measurements-0.2.md`](measurements-0.2.md).
+2026-12-02. Flow D was added and measured on 2026-12-29. Further measurements are in [`measurements-0.2.md`](measurements-0.2.md).
 
 ## Before you start
 
@@ -49,7 +49,7 @@ datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times an
 
 **Optional prompt 4:** *Which genes have the most transcripts in that section?*
 
-- Expected call: `query_facets("xenium-mouse-brain-coronal", "SELECT gene, sum(count) AS total FROM facets GROUP BY 1 ORDER BY total DESC LIMIT 5")`
+- Expected call: `query_facets("xenium-mouse-brain-coronal", "SELECT gene, sum(count) AS total FROM facets GROUP BY 1 ORDER BY total DESC LIMIT 5", facet="expression")`
 - Result: Slc17a7 1,281,040 · Dner 877,859 · Nrn1 818,995 · Rims3 582,081 · Epha4 580,546. No download; 6,892,748 bytes
   fetched in 0.87 s.
 - Note: the expression table also holds control probes (`BLANK_*` and similar); none is in the top 5.
@@ -88,6 +88,21 @@ datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times an
   little of the 500 MB limit for the geometry (7.25 s, no geometry returned). The hint offers to call again; the skeleton is then cached and the call proceeds without
   `confirm_large` (4.04 s).
 - What it shows: a question about a cell type is answered with geometry, with no download of the 2.6 GB level.
+
+## Flow D: ask by meaning, over all datasets
+
+**Prompt:** *Which datasets have dopaminergic neurons, and what are they called in each?*
+
+- Expected calls: `query_ontology` two or three times: first the ids of the terms
+  (`SELECT DISTINCT aspect, object_id, object_label FROM ties WHERE object_label ILIKE '%dopaminergic%' OR ...`), then the
+  datasets and their labels tied to dopaminergic neuron (`CL:0000700`) or to a term below it in `ancestors`.
+- Result with edition 0.1-machine on 2026-12-29: four connectomes. `malecns` has 74 labels, `hemibrain` 66,
+  `malecns-courtship` 3 and `manc-full` 2; in the hemibrain they are cell types such as `PAM01_a` and `PAL01`. A later
+  edition may give other numbers.
+- Cost: 0.6 to 0.7 s and 509,598 to 746,056 bytes for each call.
+- Caveats to say aloud: a computer made the ties and no person has reviewed them (the answer says so under `ontology`);
+  and `banc` and `flywire` are not in this edition (its `note` names what is left out), so they are not a "no".
+- What it shows: none of these labels contains the word "dopaminergic", so a search by letters would not find them.
 
 ## If someone asks "can I get the whole thing?"
 
@@ -143,9 +158,10 @@ datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times an
 
 ## How these numbers were checked
 
-- `uv run python scripts/host_smoke.py` (from a source checkout) replays the three flows over the MCP stdio
-  protocol against the live catalog and compares the numbers.
-- `uv run pytest -m live` checks the same numbers, and the link keys, level reports and size limits, in process.
+- `uv run python scripts/host_smoke.py` (from a source checkout) replays the four flows over the MCP stdio
+  protocol against the live catalog and compares the numbers of Flows A to C. For Flow D it checks that the hemibrain
+  is found and that a row leads to its neurons; its numbers belong to one edition and were measured on 2026-12-29.
+- `uv run pytest -m live` checks the numbers of Flows A to C, and the link keys, level reports and size limits, in process.
 - The prompts were also run as real agent sessions (headless Claude Code, Sonnet and Haiku, only the mudm tools
   available) from an empty home directory: each answered correctly in 2 to 4 tool calls and 5 to 13 seconds.
-  The warm-up and Flows A and B were run as agent sessions on 2026-11-10; Flow C was not.
+  The warm-up and Flows A and B were run as agent sessions on 2026-11-10; Flows C and D were not.

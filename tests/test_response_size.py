@@ -4,6 +4,7 @@ values. Every case runs through the server's tool, which adds the cost block."""
 import json
 
 import pytest
+from conftest import give_ontology
 
 from mudm_mcp import cost, select, server, tools
 from mudm_mcp.catalog_client import CatalogClient
@@ -17,6 +18,7 @@ def size(result) -> int:
 
 @pytest.fixture
 def client(site, tmp_path, monkeypatch):
+    give_ontology(site, str(site))
     c = CatalogClient(site, cache_dir=tmp_path / "cache")
     tools.download(c, "demo2d", layers=["cells", "nuclei"])
     tools.download(c, "demo2d", zoom=0)
@@ -54,6 +56,8 @@ CALLS = {
     "sample_patches 3d worst": lambda: server.sample_patches("demo3d", n=16, max_features=64, include_coords=True),
     "query_facets SELECT *": lambda: server.query_facets("demo2d", "SELECT * FROM facets", max_rows=5000),
     "query_facets wide": lambda: server.query_facets("demo3d", "SELECT * FROM facets"),
+    "query_ontology long": lambda: server.query_ontology("SELECT t.*, repeat('x', 400) AS note FROM ties t, range(5000)",
+                                                        max_rows=5000),
     "count_features": lambda: server.count_features("demo2d", bbox_um=[0, 0, 50, 50]),
     "count_features grouped": lambda: server.count_features("demo2d", group_by="cell_type"),
     "count_features 3d grouped": lambda: server.count_features("demo3d", group_by="cell_type"),

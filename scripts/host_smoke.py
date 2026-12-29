@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""MCP-host smoke: spawn the mudm-mcp stdio server and drive the three demo flows through the real MCP
+"""MCP-host smoke: spawn the mudm-mcp stdio server and drive the four demo flows through the real MCP
 protocol (initialize -> tools/list -> tools/call) against the live catalog (https://ngrf.mudm.io).
 
 This is what an MCP host (Claude Code/Desktop, Cursor, ...) does: it exercises the stdio transport,
@@ -24,11 +24,16 @@ from mcp.client.stdio import stdio_client
 
 BUDGET_CHARS = 20_000
 EXPECTED_TOOLS = {"search_datasets", "search_features", "describe_dataset", "get_access", "query_facets",
-                  "count_features", "download", "query", "get_geometry", "sample_patches", "get_lod"}
+                  "query_ontology", "count_features", "download", "query", "get_geometry", "sample_patches", "get_lod"}
 DEFAULT_SERVER = [str(Path(__file__).resolve().parents[1] / ".venv" / "bin" / "mudm-mcp")]
 
 BRAIN = "xenium-mouse-brain-coronal"
 BOX_UM = [2000, 2000, 2500, 2500]
+DOPAMINERGIC = """SELECT entry, count(DISTINCT subject_label) AS labels FROM ties
+WHERE aspect = 'cell type' AND predicate_id IN ('skos:exactMatch', 'skos:broadMatch')
+  AND (object_id = 'CL:0000700'
+       OR object_id IN (SELECT term FROM ancestors WHERE ancestor = 'CL:0000700' AND path = 'is_a'))
+GROUP BY 1 ORDER BY labels DESC"""
 
 failures: list[str] = []
 
@@ -80,8 +85,8 @@ async def main(server_cmd: list[str]) -> int:
                   f"layers {[l['id'] for l in r['layers']]}; facets {[f['name'] for f in r['facets']]}")
             r = await call(s, "count_features", {"dataset_id": BRAIN, "bbox_um": BOX_UM})
             print(f"    {r['count']:,} of {r['total_features']:,} cells in {BOX_UM} um (zoom {r['zoom']})")
-            check(r["count"] == 769 and r["total_features"] == 131_889, f"count_features gave {r['count']}/{r['total_features']}")
-            r = await call(s, "query_facets", {"dataset_id": BRAIN, "sql":
+            check(r["count"] == 762 and r["total_features"] == 130_870, f"count_features gave {r['count']}/{r['total_features']}")
+            r = await call(s, "query_facets", {"dataset_id": BRAIN, "facet": "expression", "sql":
                            "SELECT gene, sum(count) AS total FROM facets GROUP BY 1 ORDER BY total DESC LIMIT 5"})
             print(f"    top genes: {r['rows']}")
 
@@ -119,6 +124,26 @@ async def main(server_cmd: list[str]) -> int:
             check(r["n_selected"] == 590 and r["n_returned"] == 5 and r["zoom"] == 0, "get_geometry selection is off")
             check(r["cost"]["bytes_estimated"] is False, "get_geometry bytes were estimated")
 
+            print("\nFlow D: which datasets have dopaminergic neurons, whatever each calls them?")
+            r = await call(s, "query_ontology", {"sql": "SELECT DISTINCT object_id, object_label FROM ties "
+                           "WHERE aspect = 'cell type' AND object_label ILIKE '%dopaminergic%'"})
+            if r.get("status") == "no_edition":
+                print(f"    no edition now: {r['ontology']['note']}")
+            else:
+                print(f"    edition {r['ontology']['edition']} ({r['ontology']['state']}); {r['n_rows']} terms by name")
+                r = await call(s, "query_ontology", {"sql": DOPAMINERGIC})
+                print(f"    {r['rows']}; cost {r['cost']}")
+                check("hemibrain" in [row[0] for row in r["rows"]], "no dopaminergic neurons in the hemibrain")
+                check(r["cost"]["bytes_estimated"] is False, "query_ontology bytes were estimated")
+                r = await call(s, "query_ontology", {"sql": "SELECT file, field, subject_label FROM ties WHERE entry = "
+                               "'hemibrain' AND aspect = 'cell type' AND level = 'value' ORDER BY ALL LIMIT 1"})
+                file, field, word = r["rows"][0]
+                word = word.replace("'", "''")
+                r = await call(s, "query_facets", {"dataset_id": "hemibrain", "facet": file.removesuffix(".parquet"),
+                               "sql": f"SELECT count(*) FROM facets WHERE \"{field}\" = '{word}'"})
+                print(f"    {word}: {r['rows'][0][0]} neurons")
+                check(r["rows"][0][0] > 0, f"the row of {word} leads to no neuron")
+
             print("\nAccess + local analysis")
             await call(s, "get_access", {"dataset_id": "hemibrain"})
             r = await call(s, "download", {"dataset_id": "hemibrain"})
@@ -145,7 +170,7 @@ async def main(server_cmd: list[str]) -> int:
     if failures:
         print(f"\nHOST SMOKE FAILED ({len(failures)}):\n  - " + "\n  - ".join(failures))
         return 1
-    print("\nHOST SMOKE OK: the three demo flows ran through the MCP stdio protocol against the live catalog.")
+    print("\nHOST SMOKE OK: the four demo flows ran through the MCP stdio protocol against the live catalog.")
     return 0
 
 

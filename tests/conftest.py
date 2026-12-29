@@ -410,3 +410,24 @@ def http_site(tmp_path, _httpfs_available):
                     pass
         server.server_close()   # joins the handler threads
         thread.join(timeout=10)
+
+
+def give_ontology(root: Path, base: str, **over) -> None:
+    """Write a small ontology edition into the catalog under ``root``, with hrefs that start with ``base``.
+    ``over`` replaces members of its index. A neuron term CL:1 stands above FBbt:2; ``ties`` is the larger file."""
+    folder = root / "ontologies" / "0.1-machine"
+    folder.mkdir(parents=True)
+    pq.write_table(pa.table({
+        "entry": ["demo2d", "demo3d", "demo3d"],
+        "file": ["cells.parquet", "properties.parquet", "properties.parquet"],
+        "field": ["cell_type"] * 3,
+        "subject_label": ["N", "KCg-m", "glia"],
+        "object_id": ["CL:1", "FBbt:2", "CL:9"],
+    }), folder / "ties.parquet")
+    pq.write_table(pa.table({"term": ["FBbt:2"], "ancestor": ["CL:1"], "path": ["is_a"], "link": ["published"]}),
+                   folder / "ancestors.parquet")
+    tables = {name: {"href": f"{base}/ontologies/0.1-machine/{name}.parquet",
+                     "bytes": (folder / f"{name}.parquet").stat().st_size} for name in ("ties", "ancestors")}
+    index = {"edition": "0.1-machine", "state": "machine-derived, not reviewed", "note": "No row is never a no.",
+             "readme": f"{base}/ontologies/0.1-machine/README.md", "tables": tables, "editions": []}
+    (root / "ontologies" / "index.json").write_text(json.dumps({**index, **over}))

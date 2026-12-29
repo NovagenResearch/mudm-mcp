@@ -17,7 +17,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import __version__, cost, facets, levels, select, spatial, tools, vocab
+from . import __version__, cost, facets, levels, ontology, select, spatial, tools, vocab
 from .catalog_client import CatalogClient, DatasetNotFound
 
 DEFAULT_BASE_URL = "https://ngrf.mudm.io"
@@ -25,14 +25,15 @@ MAX_RESPONSE_CHARS = 20_000   # a response longer than this (compact JSON, ``cos
 MAX_ERROR_CHARS = 2_000       # an error message is cut to this length
 
 INSTRUCTIONS = """\
-muDM is a public catalog of about 100 spatial-omics and connectome datasets (Xenium, CODEX, CosMx, MERSCOPE,
+muDM is a public catalog of about 180 spatial-omics and connectome datasets (Xenium, CODEX, CosMx, MERSCOPE,
 MIBI, Visium; Drosophila EM connectomes; 3D reference anatomy), served as static Parquet tiles from
 ngrf.mudm.io. This server runs on your machine and reads the catalog in place. Only download copies a level
 in full; the other tools fetch the parts they need and cache derived tables.
 
 Typical flow:
 1. search_datasets(q="mouse brain") finds a dataset id. search_features(q="kenyon") finds datasets by
-   content: gene, marker and attribute names and values such as cell types.
+   content: gene, marker and attribute names and values such as cell types. It compares letters.
+   query_ontology(sql) finds them by meaning: a kind of neuron, tumour or organ, whatever the word used.
 2. describe_dataset(id) gives layers, columns, units, attribute tables and the size of each level.
 3. query_facets(id, sql) answers questions about the attribute table alone (cell types, gene counts).
 4. query(id, sql) returns geometry rows of one level, joined to the attribute table through "link".
@@ -277,6 +278,59 @@ def query_facets(dataset_id: str, sql: str, facet: str | None = None, max_rows: 
     ``confirm_large=true``; ``count(*)`` reads no column."""
     return facets.query_facets(_get_client(), dataset_id, sql, facet=facet, max_rows=max_rows,
                                confirm_large=confirm_large)
+
+
+@tool(READ_ONLY)
+def query_ontology(sql: str, max_rows: int = 200, confirm_large: bool = False) -> dict:
+    """Find datasets, columns and labels by meaning, over the whole catalog: a kind of neuron, tumour or organ,
+    whatever word a dataset uses. Two tables tie words of the catalog to terms of public ontologies (CL, UBERON,
+    MONDO, PR, NCIT, FBbt and more). A tie is a finding aid: look at the data before you rely on it. Not in the
+    tables: genes measured as RNA, and stains used only to outline cells (named in the column
+    segmentation_method). Use search_features for both.
+
+    Arguments: ``sql`` is ONE DuckDB SELECT over two views; ``max_rows`` as in query_facets.
+    - ``ties``, one row for each word, place, aspect and term: ``subject_label`` (the word), ``entry`` (dataset
+      id), ``level`` (entry, the whole dataset; kind; column; value, only the rows with that value), ``file``,
+      ``field``, ``aspect`` (cell type, structure, tissue, disease, model, protein, molecule, quantity, unit and
+      more), ``predicate_id``, ``object_id`` and ``object_label`` (the term), ``label_origin``, ``method``,
+      ``comment``.
+    - ``ancestors``: ``term``, ``ancestor``, ``path`` (is_a or part_of), ids only.
+    How to ask:
+    - Find ids with SELECT DISTINCT aspect, object_id, object_label FROM ties WHERE object_label ILIKE '%CD31%'
+      OR subject_label ILIKE '%CD31%': the term of a marker has the full protein name. Try every name: HLA-DR
+      and MHC class II have different ids. A general term may be only in ``ancestors``, without its name:
+      cholinergic neuron is CL:0000108, GABAergic neuron CL:0000617. Test another id you know in the same way.
+    - What a neuron releases is here what the ontology says of its type; of some types it says nothing. A
+      dataset's own column (aspect 'molecule') may say more, or otherwise: report both.
+    - Take the term itself AND the terms below it: path = 'is_a' for cells, diseases and proteins, either path
+      for organs, with aspect IN ('tissue', 'structure'). Filter on ``aspect``, show ``level``. Count with
+      DISTINCT.
+    - Under skos:exactMatch and skos:broadMatch the word is a kind of the term (a structure may be a part of
+      it). Other ties need a query of their own. skos:narrowMatch: a word wider than the term (a label for two
+      kinds of cells, a marker tied to one protein chain). skos:relatedMatch: a word near the term, such as
+      aspect 'model' (an animal model of a disease) and object_id 'PATO:0000461' (normal: a healthy sample, or
+      the normal tissue beside a tumour). Many controls have no such row: also try
+      search_datasets(q="healthy"). A label such as T/NK cell may be tied to a wider term only (lymphocyte).
+    - ``label_origin`` of a cell type: producer, it came with the data, given by a person or a program; tool, a
+      program guessed it; pipeline, this catalog named the cell after its strongest stain.
+    - A position or size without a row of aspect 'unit' is mostly in pixels.
+    Example: query_ontology("SELECT entry, file, field, count(DISTINCT subject_label) AS labels FROM ties WHERE
+    aspect = 'cell type' AND predicate_id IN ('skos:exactMatch', 'skos:broadMatch') AND (object_id =
+    'CL:0000540' OR object_id IN (SELECT term FROM ancestors WHERE ancestor = 'CL:0000540' AND path = 'is_a'))
+    GROUP BY ALL ORDER BY labels DESC")
+    From a row with level = 'value' to its cells: query_facets(entry, sql, facet=<file without .parquet>), where
+    column ``field`` equals ``subject_label`` (brain_regions holds lists: match one item); if ``file`` is tiles,
+    use query with tags['<field>']. One dataset may label the same cells in several columns, with very different
+    counts: list every ``field``, name the column with each count, and never add columns up.
+
+    Returns ``rows`` and ``ontology``: the edition, its ``state`` (whether people have reviewed it) and a
+    ``note`` naming the datasets left out: check these with search_features. Tell the user the state. Long
+    results are cut, often below 100 rows (see ``truncated``), and a long text ends in ...: group by entry and
+    leave out ``comment``. No row is never a "no": some words have no term; also try search_features. Many
+    datasets have no cell labels: those with a row of aspect 'cell type' and level 'value' can answer, and only
+    for the kinds their labels tell apart. Status ``no_edition`` means there are no tables now. Reads a few
+    megabytes at most."""
+    return ontology.query_ontology(_get_client(), sql, max_rows=max_rows, confirm_large=confirm_large)
 
 
 @tool(WRITES_CACHE)

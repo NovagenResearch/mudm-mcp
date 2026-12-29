@@ -4,8 +4,8 @@ import asyncio
 import pytest
 
 TOOLS = {"search_datasets", "search_features", "describe_dataset", "get_access", "query_facets",
-         "count_features", "download", "query", "get_geometry", "sample_patches", "get_lod"}
-READ_ONLY_TOOLS = {"search_datasets", "describe_dataset", "get_access", "query_facets"}
+         "query_ontology", "count_features", "download", "query", "get_geometry", "sample_patches", "get_lod"}
+READ_ONLY_TOOLS = {"search_datasets", "describe_dataset", "get_access", "query_facets", "query_ontology"}
 COST_KEYS = {"elapsed_s", "bytes_fetched", "bytes_estimated", "sources"}
 
 
@@ -20,7 +20,7 @@ def test_server_is_mcp2_with_version_and_instructions():
     import mudm_mcp
     from mudm_mcp import server
     assert isinstance(server.mcp, MCPServer)
-    assert mudm_mcp.__version__ == "0.2.2"
+    assert mudm_mcp.__version__ == "0.3.0"
     assert "search_datasets" in server.INSTRUCTIONS and len(server.INSTRUCTIONS.splitlines()) <= 60
 
 
@@ -35,7 +35,7 @@ def test_tool_input_schemas_generated():
     assert "dataset_id" in schema.get("properties", {})
 
 
-def test_eleven_tools_are_registered():
+def test_twelve_tools_are_registered():
     from mudm_mcp import server
     assert {t.name for t in asyncio.run(server.mcp.list_tools())} == TOOLS
 
@@ -56,7 +56,7 @@ def test_prose_has_no_dashes_or_filler():
     for text in texts:
         assert not re.search("[\u2014\u2013]", text) and not re.search(r"\b(simply|just|powerful)\b", text, re.I)
         assert "published" not in text and "Call download first" not in text
-    assert len(_tools()) == 11 and all(t.description for t in _tools().values())
+    assert len(_tools()) == 12 and all(t.description for t in _tools().values())
     with open(server.__file__, encoding="utf-8") as f:
         assert not re.search("[\u2014\u2013]", f.read())
 
@@ -113,6 +113,19 @@ def test_query_facets_takes_confirm_large(local_server):
     r = local_server.query_facets("demo3d", "SELECT cell_type FROM facets", confirm_large=True)
     assert len(r["rows"]) == 5
     assert "confirm_large" in _tools()["query_facets"].parameters["properties"]
+
+
+def test_query_ontology_through_the_server(local_server, site):
+    from conftest import give_ontology
+    from mcp.server.mcpserver.exceptions import ToolError
+    r = local_server.query_ontology("SELECT count(*) FROM ties")       # a catalog without the tables
+    assert r["status"] == "no_edition" and set(r["cost"]) == COST_KEYS
+    give_ontology(site, str(site))
+    r = local_server.query_ontology("SELECT subject_label FROM ties ORDER BY 1", max_rows=2)
+    assert r["rows"] == [["KCg-m"], ["N"]] and r["truncated"] is True
+    assert r["ontology"]["state"] == "machine-derived, not reviewed" and set(r["cost"]) == COST_KEYS
+    with pytest.raises(ToolError, match="query_ontology: .*Views and columns: ties"):
+        local_server.query_ontology("SELECT nope FROM ties")
 
 
 def test_count_features_through_the_server(local_server):
@@ -219,6 +232,29 @@ def test_text_says_where_sql_can_filter_on_position():   # 0.2.2: text only
     assert "cannot read vertices" in instructions and "bbox_um" in instructions   # what still holds
     assert "query_facets" in d["query"] and "bbox_um" in d["query"]
     assert "nucleus_" in d["query_facets"]
+
+
+def test_the_ontology_text_says_what_misled_agents():
+    """Agents given earlier wordings missed healthy samples, animal models, markers under their short name and
+    parts of organs, and added up rival label columns. The text names no edition, count or left-out dataset."""
+    text = " ".join(_tools()["query_ontology"].description.split())
+    for words in ("path = 'is_a'", "either path for organs", "subject_label ILIKE", "skos:narrowMatch",
+                  "skos:relatedMatch", "PATO:0000461", "aspect 'model'", "label_origin", "strongest stain",
+                  "mostly in pixels", "never add columns up", "CL:0000108", "aspect 'molecule'", "used only to outline cells",
+                  "Many datasets have no cell labels", "Long results are cut", "search_features",
+                  "facet=<file without .parquet>", "tags['<field>']", 'No row is never a "no"',
+                  "Tell the user the state", "no_edition"):
+        assert words in text, words
+    for words in ("0.1", "48", "banc", "flywire"):
+        assert words not in text, words
+
+
+def test_the_tool_list_stays_small():
+    """scripts/host_smoke.py holds the same limit; a host reads this list in every session."""
+    import json
+    from mudm_mcp import server
+    listed = json.dumps([t.model_dump(mode="json") for t in asyncio.run(server.mcp.list_tools())])
+    assert "query_ontology" in listed and len(listed) < 30_000
 
 
 def test_descriptions_name_no_fixture_dataset():   # M4

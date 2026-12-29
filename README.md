@@ -1,6 +1,6 @@
 # mudm-mcp
 
-Ask an AI assistant about the [muDM](https://ngrf.mudm.io) spatial-data catalog: about 100 public datasets of
+Ask an AI assistant about the [muDM](https://ngrf.mudm.io) spatial-data catalog: about 180 public datasets of
 spatial transcriptomics and proteomics (Xenium, CODEX, CosMx, MERSCOPE, MIBI, Visium), *Drosophila* EM connectomes
 and 3D reference anatomy.
 
@@ -53,6 +53,7 @@ Then ask, for example:
 - *"Find a mouse brain spatial transcriptomics dataset in muDM and describe it."*
 - *"How many cells are in the 500 µm square from (2000, 2000) to (2500, 2500) of that section?"*
 - *"How many Kenyon cells are in the hemibrain connectome, by type?"*
+- *"Which datasets have dopaminergic neurons, and what are they called in each?"*
 - *"Which genes have the most transcripts in the Xenium mouse brain coronal section?"*
 - *"Show me the shapes of five Kenyon cells of type KCg-m in the hemibrain."*
 
@@ -70,6 +71,7 @@ To remove the server again: `claude mcp remove mudm` (or delete the entry from t
 | `describe_dataset` | What a dataset contains: assay, license, citation, layers, columns, attributes, link key, units, sizes per zoom | catalog metadata, footer statistics (sampled for levels with many files), attribute table column names and sizes |
 | `get_access` | URLs and a decode snippet for reading the data directly, outside this server | catalog metadata, attribute table column names and sizes |
 | `query_facets` | SQL over the per-cell or per-neuron attribute table (gene counts, markers, cell types), read in place | catalog metadata, column types and sizes of the attribute table |
+| `query_ontology` | SQL over the catalog-wide tables that tie the words of the datasets to ontology terms: find datasets, columns and labels by meaning | catalog metadata |
 | `count_features` | Count features inside a region given in micrometres (2D and 3D), optionally grouped by a tag or attribute column; a region of a point layer such as transcripts is read from the files whose tiles overlap it | catalog metadata; the skeleton and footer table; the feature index when a region is given, or when building it reads at most 50 MB; for a region of a point layer, the tile range of each file of the level instead |
 | `query` | SQL (DuckDB) over the geometry rows of one level, joined to the attribute table through `link`; reads the level in place or from a download | catalog metadata, the skeleton and footer table, attribute names and column types (not the attribute table) |
 | `get_geometry` | Shapes of selected features at one level (by id, SQL `where`, or region), summarised; `save=true` writes a Parquet training file | catalog metadata, the skeleton and footer table, the feature index for a region, attribute names and column types, exports for `save=true` |
@@ -105,6 +107,13 @@ centre in micrometres: `x_min_um`, `y_min_um`, `x_max_um`, `y_max_um`, `x_center
 `z_min_um`, `z_max_um`, `z_center_um` (a 2D table may hold the nucleus box under the prefix `nucleus_`). Where
 `describe_dataset` lists these columns, `query_facets` can select by region, distance or nearest centre in SQL.
 
+**Ontology terms.** The catalog has tables that tie the words of its datasets (cell types, neuron types, tissues,
+diseases, stained proteins) to terms of public ontologies, for all datasets together; `query_ontology` reads them in
+place. Each dataset's own word is kept beside the term. The ties are made by a computer, and how far people have reviewed
+them comes with every answer (`ontology.state`). Some words have no term, so finding no row never means that
+a dataset lacks something. The tables, their README and older editions are at
+[ngrf.mudm.io/ontologies](https://ngrf.mudm.io/ontologies/).
+
 **Levels.** `query`, `get_geometry`, `get_lod`, `count_features` and `sample_patches` read one level of one
 layer. The layer is chosen first; the default zoom is the coarsest level that layer has (`get_lod` without
 `zoom` lists every level), and `zoom="max"` is full resolution. `download` has its own defaults, given in its
@@ -117,9 +126,9 @@ not made; the tool reports the estimate and cheaper options, and proceeds only w
 (The hemibrain at full resolution is about 300 GB.) Most questions need no download: `query_facets`, `query`,
 `get_geometry` and `get_lod` read the remote files in place.
 
-**SQL is sandboxed and bounded.** `query` and `query_facets` accept one read-only `SELECT`. The DuckDB connection
-can read only the named dataset's skeleton, downloaded leaves and attribute tables: no other files or URLs, no
-writes. Results are capped (200 rows by default) and flagged `truncated` when more exist. A result above 20,000 characters is not returned; the result then has
+**SQL is sandboxed and bounded.** `query`, `query_facets` and `query_ontology` accept one read-only `SELECT`. The
+DuckDB connection can read only the named dataset's skeleton, downloaded leaves and attribute tables, or, for
+`query_ontology`, the ontology tables: no other files or URLs, no writes. Results are capped (200 rows by default) and flagged `truncated` when more exist. A result above 20,000 characters is not returned; the result then has
 status `too_large` and a hint for narrowing the call.
 
 **Cache.** Downloads, derived tables (skeletons, feature indexes, vocabularies, exports) and catalog metadata
