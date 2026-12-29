@@ -9,6 +9,7 @@ build/
 
 # Private Claude Code context (managed as a separate subrepo)
 .claude/
+docs/superpowers/
 
 # Local download cache (datasets fetched from the static catalog for local analysis)
 .mudm_cache/
