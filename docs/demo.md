@@ -100,7 +100,7 @@ datasets and `xenium-mouse-brain-coronal` was rebuilt (2026-12-05); the times an
   `malecns-courtship` 3 and `manc-full` 2; in the hemibrain they are cell types such as `PAM01_a` and `PAL01`. A later
   edition may give other numbers.
 - Cost: 0.6 to 0.7 s and 509,598 to 746,056 bytes for each call.
-- Caveats to say aloud: a computer made the ties and no person has reviewed them (the answer says so under `ontology`);
+- Caveats to say aloud: a computer made the ties and no person has reviewed them (the answer says so under `ontology`: `reviewed_rows` is 0);
   and `banc` and `flywire` are not in this edition (its `note` names what is left out), so they are not a "no".
 - What it shows: none of these labels contains the word "dopaminergic", so a search by letters would not find them.
 

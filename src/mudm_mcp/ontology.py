@@ -14,6 +14,7 @@ from .vocab import _inside_catalog
 INDEX = ("ontologies", "index.json")
 NO_TABLES = "This catalog has no ontology tables."
 BROKEN = "The ontology index of this catalog cannot be read."
+ABOUT = ("edition", "state", "rows", "reviewed_rows", "note", "readme")   # handed on from the index as they are
 
 
 def _index(client: CatalogClient) -> dict | None:
@@ -38,13 +39,14 @@ def _index(client: CatalogClient) -> dict | None:
 
 
 def edition(client: CatalogClient) -> dict:
-    """``{"about": {"edition", "state", "note", "readme"}, "tables": {name: {"url", "bytes"}}}`` of the current
-    edition. Without one ``edition`` is ``None`` and there are no tables. ``bytes`` comes from the index, or from
-    the file when the index gives no usable number."""
+    """``{"about": {"edition", "state", "rows", "reviewed_rows", "note", "readme"}, "tables": {name: {"url",
+    "bytes"}}}`` of the current edition. Without one ``edition`` is ``None`` and there are no tables.
+    ``reviewed_rows`` of ``rows`` are reviewed by people; ``None`` where the index does not say: not known, never 0.
+    ``bytes`` comes from the index, or from the file when the index gives no usable number."""
     doc = _index(client)
     if doc is None:
-        return {"about": {"edition": None, "state": None, "note": NO_TABLES, "readme": None}, "tables": {}}
-    about = {k: doc.get(k) for k in ("edition", "state", "note", "readme")}
+        return {"about": dict.fromkeys(ABOUT) | {"note": NO_TABLES}, "tables": {}}
+    about = {k: doc.get(k) for k in ABOUT}
     tables: dict[str, dict] = {}
     for name, spec in (doc["tables"] if about["edition"] else {}).items():
         spec = spec if isinstance(spec, dict) else {}
@@ -62,8 +64,9 @@ def edition(client: CatalogClient) -> dict:
 def query_ontology(client: CatalogClient, sql: str, max_rows: int = 200, confirm_large: bool = False) -> dict:
     """Run ONE read-only SELECT over the tables of the current edition, each a view of its own name.
 
-    Returns the bounded result of ``run_select`` plus ``ontology`` (which edition, how far reviewed, its note),
-    ``{"status": "no_edition", "ontology"}`` when there is no edition now, or the ``needs_confirmation`` result."""
+    Returns the bounded result of ``run_select`` plus ``ontology`` (which edition, how many rows are reviewed, its
+    note), ``{"status": "no_edition", "ontology"}`` when there is no edition now, or the ``needs_confirmation``
+    result."""
     import duckdb  # lazy
 
     found = edition(client)

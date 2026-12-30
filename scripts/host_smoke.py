@@ -130,7 +130,9 @@ async def main(server_cmd: list[str]) -> int:
             if r.get("status") == "no_edition":
                 print(f"    no edition now: {r['ontology']['note']}")
             else:
-                print(f"    edition {r['ontology']['edition']} ({r['ontology']['state']}); {r['n_rows']} terms by name")
+                about = r["ontology"]
+                print(f"    edition {about['edition']} ({about['state']}; people have reviewed "
+                      f"{about['reviewed_rows']} of {about['rows']} rows); {r['n_rows']} terms by name")
                 r = await call(s, "query_ontology", {"sql": DOPAMINERGIC})
                 print(f"    {r['rows']}; cost {r['cost']}")
                 check("hemibrain" in [row[0] for row in r["rows"]], "no dopaminergic neurons in the hemibrain")

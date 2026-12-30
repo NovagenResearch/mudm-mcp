@@ -123,7 +123,7 @@ def test_query_ontology_through_the_server(local_server, site):
     give_ontology(site, str(site))
     r = local_server.query_ontology("SELECT subject_label FROM ties ORDER BY 1", max_rows=2)
     assert r["rows"] == [["KCg-m"], ["N"]] and r["truncated"] is True
-    assert r["ontology"]["state"] == "machine-derived, not reviewed" and set(r["cost"]) == COST_KEYS
+    assert (r["ontology"]["rows"], r["ontology"]["reviewed_rows"]) == (3, 0) and set(r["cost"]) == COST_KEYS
     with pytest.raises(ToolError, match="query_ontology: .*Views and columns: ties"):
         local_server.query_ontology("SELECT nope FROM ties")
 
@@ -243,7 +243,7 @@ def test_the_ontology_text_says_what_misled_agents():
                   "mostly in pixels", "never add columns up", "CL:0000108", "aspect 'molecule'", "used only to outline cells",
                   "Many datasets have no cell labels", "Long results are cut", "search_features",
                   "facet=<file without .parquet>", "tags['<field>']", 'No row is never a "no"',
-                  "Tell the user the state", "no_edition"):
+                  "reviewed_rows", "Tell the user how many", "no_edition"):
         assert words in text, words
     for words in ("0.1", "48", "banc", "flywire"):
         assert words not in text, words

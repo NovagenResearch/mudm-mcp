@@ -323,13 +323,13 @@ def query_ontology(sql: str, max_rows: int = 200, confirm_large: bool = False) -
     use query with tags['<field>']. One dataset may label the same cells in several columns, with very different
     counts: list every ``field``, name the column with each count, and never add columns up.
 
-    Returns ``rows`` and ``ontology``: the edition, its ``state`` (whether people have reviewed it) and a
-    ``note`` naming the datasets left out: check these with search_features. Tell the user the state. Long
-    results are cut, often below 100 rows (see ``truncated``), and a long text ends in ...: group by entry and
-    leave out ``comment``. No row is never a "no": some words have no term; also try search_features. Many
-    datasets have no cell labels: those with a row of aspect 'cell type' and level 'value' can answer, and only
-    for the kinds their labels tell apart. Status ``no_edition`` means there are no tables now. Reads a few
-    megabytes at most."""
+    Returns ``rows`` and ``ontology``: the edition, its ``state``, how many of its ``rows`` people have
+    reviewed (``reviewed_rows``; null: not known) and a ``note`` naming the datasets left out: check these with
+    search_features. Tell the user how many are reviewed. Long results are cut, often below 100 rows (see
+    ``truncated``), and a long text ends in ...: group by entry and leave out ``comment``. No row is never a
+    "no": some words have no term; also try search_features. Many datasets have no cell labels: those with a
+    row of aspect 'cell type' and level 'value' can answer, and only for the kinds their labels tell apart.
+    Status ``no_edition`` means there are no tables now. Reads a few megabytes at most."""
     return ontology.query_ontology(_get_client(), sql, max_rows=max_rows, confirm_large=confirm_large)
 
 

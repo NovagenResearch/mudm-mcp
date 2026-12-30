@@ -88,7 +88,8 @@ def test_live_kenyon_cells(tmp_path):
 @pytest.mark.live
 def test_live_gene_expression_without_download(tmp_path):
     c = CatalogClient("https://ngrf.mudm.io", tmp_path)
-    r = query_facets(c, "xenium-mouse-brain-coronal", "SELECT count(DISTINCT cell_id) FROM facets WHERE gene = 'Gad1'")
+    r = query_facets(c, "xenium-mouse-brain-coronal", "SELECT count(DISTINCT cell_id) FROM facets WHERE gene = 'Gad1'",
+                     facet="expression")   # the dataset has several stores: the choice must be named
     assert r["rows"][0][0] > 1000 and not list(tmp_path.rglob("*.parquet"))
 
 

@@ -428,6 +428,6 @@ def give_ontology(root: Path, base: str, **over) -> None:
                    folder / "ancestors.parquet")
     tables = {name: {"href": f"{base}/ontologies/0.1-machine/{name}.parquet",
                      "bytes": (folder / f"{name}.parquet").stat().st_size} for name in ("ties", "ancestors")}
-    index = {"edition": "0.1-machine", "state": "machine-derived, not reviewed", "note": "No row is never a no.",
-             "readme": f"{base}/ontologies/0.1-machine/README.md", "tables": tables, "editions": []}
+    index = {"edition": "0.1-machine", "state": "machine-derived", "rows": 3, "reviewed_rows": 0,
+             "note": "No row is never a no.", "readme": f"{base}/ontologies/0.1-machine/README.md", "tables": tables, "editions": []}
     (root / "ontologies" / "index.json").write_text(json.dumps({**index, **over}))

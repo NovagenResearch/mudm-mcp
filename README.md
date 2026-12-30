@@ -109,8 +109,8 @@ centre in micrometres: `x_min_um`, `y_min_um`, `x_max_um`, `y_max_um`, `x_center
 
 **Ontology terms.** The catalog has tables that tie the words of its datasets (cell types, neuron types, tissues,
 diseases, stained proteins) to terms of public ontologies, for all datasets together; `query_ontology` reads them in
-place. Each dataset's own word is kept beside the term. The ties are made by a computer, and how far people have reviewed
-them comes with every answer (`ontology.state`). Some words have no term, so finding no row never means that
+place. Each dataset's own word is kept beside the term. The ties are made by a computer, and how many of them people have
+reviewed comes with every answer (`ontology.reviewed_rows` of `ontology.rows`). Some words have no term, so finding no row never means that
 a dataset lacks something. The tables, their README and older editions are at
 [ngrf.mudm.io/ontologies](https://ngrf.mudm.io/ontologies/).
 

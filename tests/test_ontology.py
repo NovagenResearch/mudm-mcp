@@ -34,9 +34,16 @@ def client(site):
 def test_a_question_takes_the_terms_below(client, site):
     r = query_ontology(client, NEURONS)
     assert r["rows"] == [["demo2d", "N"], ["demo3d", "KCg-m"]]
-    assert r["ontology"] == {"edition": "0.1-machine", "state": "machine-derived, not reviewed",
+    assert r["ontology"] == {"edition": "0.1-machine", "state": "machine-derived", "rows": 3, "reviewed_rows": 0,
                              "note": "No row is never a no.",
                              "readme": f"{site}/ontologies/0.1-machine/README.md"}
+
+
+def test_an_index_without_the_counts_says_not_known(client, site):
+    """Another catalog may not count its rows: that is "not known" (None), never 0 reviewed."""
+    change_index(site, lambda index: (index.pop("rows"), index.pop("reviewed_rows")))
+    about = query_ontology(client, NEURONS)["ontology"]
+    assert about["rows"] is None and about["reviewed_rows"] is None
 
 
 def test_a_cut_result_keeps_both_notes(client):
@@ -49,16 +56,19 @@ def test_a_cut_result_keeps_both_notes(client):
 def test_a_catalog_without_an_index(site):
     r = query_ontology(CatalogClient(site), NEURONS)
     assert r["status"] == "no_edition"
-    assert r["ontology"]["note"] == "This catalog has no ontology tables."
+    assert r["ontology"] == {"edition": None, "state": None, "rows": None, "reviewed_rows": None,
+                             "note": "This catalog has no ontology tables.", "readme": None}
 
 
 def test_no_current_edition(site):
     """After a withdrawal the index says why; nothing is read, not even a table it still lists."""
     note = "There is no current edition. 0.1-machine was withdrawn: a licence."
-    give_ontology(site, "https://elsewhere.example", edition=None, state=None, readme=None, note=note)
+    give_ontology(site, "https://elsewhere.example", edition=None, state=None, rows=None, reviewed_rows=None,
+                  readme=None, note=note)
     r = query_ontology(CatalogClient(site), NEURONS)
     assert r == {"status": "no_edition",
-                 "ontology": {"edition": None, "state": None, "note": note, "readme": None}}
+                 "ontology": {"edition": None, "state": None, "rows": None, "reviewed_rows": None, "note": note,
+                              "readme": None}}
 
 
 @pytest.mark.parametrize("href", ["https://elsewhere.example/ties.parquet", "../ties.parquet", "/etc/ties.parquet", ""])

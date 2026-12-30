@@ -142,9 +142,15 @@ def test_an_incomplete_coarsest_level_says_so(srv):
 
 
 def test_a_layer_that_starts_above_zoom_0_is_reachable(srv):
-    r = srv.query("xenium-mouse-brain-coronal", "SELECT count(*) FROM features", layer="transcripts")
+    """The default level of a layer is the coarsest zoom its own files have. That zoom is read from the catalog's
+    file list here and not fixed: the catalog may drop a coarse level of the layer."""
+    ds = "xenium-mouse-brain-coronal"
+    listed = next(a for a in srv._client.descriptor(ds)["assets"] if a.get("role") == "features")["parts"]
+    coarsest = min(int(p.split("/")[0].removeprefix("zoom=")) for p in listed if "/transcripts_part_" in p)
+    assert coarsest > 0
+    r = srv.query(ds, "SELECT count(*) FROM features", layer="transcripts")
     assert size(r) <= BUDGET
-    assert r["zoom"] == 6 and r["layer"] == "transcripts" and r["level"]["complete"] is None
+    assert r["zoom"] == coarsest and r["layer"] == "transcripts" and r["level"]["complete"] is None
 
 
 def test_live_bytes_are_measured(client):
@@ -179,11 +185,12 @@ def test_live_footer_reads_stay_small_describe(fresh_srv):
 
 def test_live_large_attribute_tables_ask_first(srv):
     ds = "xenium-lymph-node-reactive-prime5k"
-    r = srv.query_facets(ds, "SELECT cell_id, gene, count FROM facets WHERE gene = 'CD3E'")
+    # the dataset has several stores (expression, cells, expression_terms): the large one must be named
+    r = srv.query_facets(ds, "SELECT cell_id, gene, count FROM facets WHERE gene = 'CD3E'", facet="expression")
     assert size(r) <= BUDGET
     assert r["status"] == "needs_confirmation" and r["est_bytes"] > 500_000_000
     assert r["cost"]["bytes_fetched"] < 5_000_000
-    n = srv.query_facets(ds, "SELECT count(*) FROM facets")
+    n = srv.query_facets(ds, "SELECT count(*) FROM facets", facet="expression")
     assert size(n) <= BUDGET and len(n["rows"]) == 1 and n.get("status") != "needs_confirmation"
 
 
@@ -208,6 +215,7 @@ def test_ontology_tables_answer_by_meaning(fresh_srv):
     assert "hemibrain" in entries
     assert entries <= {e["id"] for e in fresh_srv._client.entries()}
     assert r["ontology"]["edition"] and r["ontology"]["state"] and r["ontology"]["note"]
+    assert {"rows", "reviewed_rows"} <= set(r["ontology"])
     assert r["cost"]["bytes_estimated"] is False and 0 < r["cost"]["bytes_fetched"] < 5_000_000
     assert size(r) <= BUDGET
 
